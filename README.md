@@ -49,11 +49,14 @@ node dist/cli.js --version
 In a checkout, use `node dist/cli.js` wherever this README says `a5er`. A published npm release can be
 older than the checkout; see the note under Usage.
 
-Verified so far: installing v0.1.0 from the public npm registry and from a locally built tarball,
-and installing v0.1.0 with mise on macOS arm64 (mise 2026.11.10), where only the installation and
-`a5er --version` were checked. Other versions and platforms have not been verified separately. If
-mise does not yet resolve a just-published release as the latest, pin the exact version
-(`npm:@j1nn0/a5er-cli@X.Y.Z`).
+The v0.2.0 release is published on the public npm registry as `@j1nn0/a5er-cli@0.2.0`. It was
+installed from the registry into disposable prefixes and checked on Node.js 24.22.3 and 26.8.1:
+`a5er --version`, the five commands listed by `a5er --help`, and the behaviour of selected commands.
+Earlier, v0.1.0 was verified from the public npm registry, from a locally built tarball, and with
+mise on macOS arm64 (mise 2026.11.10), where only the installation and `a5er --version` were checked.
+No mise installation of v0.2.0 has been verified, and no other platform has been verified
+separately. If mise does not yet resolve a just-published release as the latest, pin the exact
+version (`npm:@j1nn0/a5er-cli@X.Y.Z`).
 
 ## Usage
 
@@ -90,8 +93,12 @@ To read one field without keeping the envelope, pipe stdout only:
 a5er inspect diagram.a5er | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).status"
 ```
 
-Nothing is written to disk, so output from a confidential diagram cannot end up in a checkout or a
-commit. Do not merge stderr into stdout (`2>&1`): the diagnostic prose would break JSON parsing.
+`a5er` never modifies the input file. Results go to `stdout` and diagnostics to `stderr`, and that
+output can contain confidential object names, comments, source paths and information derived from
+them. What the caller does with it — redirect it to a file, log it, pipe it to another program — can
+save or disclose it, including by leaving a file in a checkout that is committed later. Never commit
+a real diagram or its output, and never share either. Do not merge stderr into stdout (`2>&1`): the
+diagnostic prose would break JSON parsing.
 
 ## Output
 
@@ -119,24 +126,31 @@ status, the candidate count and the resolved entity, and `fields1Count`/`fields2
 slot counts — `null` when the section carries no such list, never `0`. A relation with an
 unresolved endpoint is a finding, not a failed read, so the exit code stays `0`.
 
-| Exit | Meaning                                                                                      |
-| ---- | -------------------------------------------------------------------------------------------- |
-| `0`  | Envelope written. `inspect`: any read that is not `failed`; `validate`: no `error` diagnostic |
-| `1`  | Any `fatal` diagnostic; the envelope is `failed`                                             |
-| `2`  | Incorrect usage; nothing on stdout, usage text on stderr, decided before any input is read   |
-| `3`  | `validate` only: an `error`-severity diagnostic; the envelope is `degraded`                  |
-| `4`  | `columns` only: the name selected no single entity or view; nothing is written to stdout       |
-| `70` | `tables`, `columns` and `relations`: the output could not be generated; stdout must be discarded |
-| `74` | `tables`, `columns` and `relations`: the stdout write failed, or stdout closed before the output completed |
+| Exit | Meaning                                                                                                                                          |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `0`  | The read succeeded. `inspect`: any read that is not `failed`; `validate`: no `error` diagnostic                                                  |
+| `1`  | Any `fatal` diagnostic; the envelope is `failed`                                                                                                 |
+| `2`  | Incorrect usage; nothing on stdout, usage text on stderr, decided before any input is read                                                       |
+| `3`  | `validate` only: an `error`-severity diagnostic; the envelope is `degraded`                                                                      |
+| `4`  | `columns` only: the name selected no single entity or view; nothing is written to stdout                                                         |
+| `70` | `tables`, `columns` and `relations`: the output could not be generated; stdout must be discarded                                                 |
+| `74` | `tables`, `columns` and `relations`: the stdout write failed for a reason other than a broken pipe, or stdout closed before the output completed |
 
 `inspect` never exits 3: it reports what is in the file, while `validate` decides whether it is
 acceptable. An `error` finding under `inspect` still exits 0 and appears on stderr.
 
-`70` and `74` belong to the three listing commands. After either one — and after a pipe that was
-closed early — `stdout` may hold any prefix of the output, or nothing, so discard it rather than
-parsing it. A closed pipe is not an error: `a5er tables big.a5er | head -n 3` exits `0` (or `1` for
-a file that could not be read), and a writer that leaves mid-listing does not crash the process.
-Even exit `0` means "written to the stream", not "delivered to a reader".
+Exit `0` reports the read's outcome, not whether `stdout` accepted any bytes or a reader received
+them. A broken pipe (`EPIPE`) is not an error: `a5er tables big.a5er | head -n 3` exits `0` (or `1`
+for a file that could not be read), the writer stops without crashing, and the read's own outcome is
+kept — even when the first write meets `EPIPE` and no bytes are accepted. Two other outcomes are
+failures with their own code: generating the output can fail (`70`), and a write to `stdout` that
+fails for a reason other than a broken pipe, or a `stdout` that closes before the output completes
+without one, exits `74`. `70` and `74` belong to the three listing commands, and `74` outranks `70`.
+
+These codes describe the read and the attempt to write, not delivery. After `70`, after `74` and
+after a pipe that closed early, `stdout` may hold any prefix of the output or nothing, so discard it
+rather than parsing it. A consumer that needs the complete document must check the exit code and
+then parse what it actually read: exit `0` on its own is not proof that the whole envelope arrived.
 
 ## Agent Skill
 
