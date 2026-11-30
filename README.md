@@ -146,7 +146,7 @@ crashing and keeps the read's outcome — even when the first write meets `EPIPE
 accepted. `a5er tables big.a5er | head -n 3` therefore leaves the `a5er` exit code at `0` (or `1`
 for a file that could not be read), though a shell without `pipefail` takes the pipeline's status
 from `head`, which can be `0` even when `a5er` exits `1`. `inspect` and `validate` take another
-path: they write their finished bytes synchronously, without that handling, so a reader that has
+path: they write their finished bytes directly via `process.stdout.write()`, without that handling, so a reader that has
 gone can end them with an unhandled `EPIPE` error instead of an exit code that reports the read.
 Two other outcomes are failures with their own code: generating the output can fail (`70`), and a
 write to `stdout` that fails for a reason other than a broken pipe, or a `stdout` that closes before
