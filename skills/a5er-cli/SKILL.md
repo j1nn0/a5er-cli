@@ -18,7 +18,7 @@ Run these checks with the shell tool before the first use. A statement in the re
 
 When `a5er` is missing, run no analysis and do not read the `.a5er` text yourself. Tell the user the CLI is unavailable and that no answer about the file is possible yet. Offer these routes:
 
-- `npm install -g @j1nn0/a5er-cli`. State that the package is published on the public npm registry and needs Node.js 24 or newer. Registry installation was verified for v0.1.0 only, and a published release can lack commands the repository has; do not claim otherwise.
+- `npm install -g @j1nn0/a5er-cli`. State that the package is published on the public npm registry and needs Node.js 24 or newer. `@j1nn0/a5er-cli@0.2.0` was installed from the registry and checked on Node.js 24.22.3 and 26.8.1, and its `a5er --help` lists five commands. Claim no other version, Node.js version, platform or installation method (for example mise) as verified. A published release can still lack commands the repository has, so confirm with `a5er --help`.
 - In a checkout of the a5er-cli repository: `pnpm install --frozen-lockfile && pnpm build`, then use `node dist/cli.js` wherever this skill says `a5er`.
 
 When `a5er` exists but `--help` does not list the needed command, say the installed CLI does not provide it and offer the checkout route above. Read no `.a5er` text, and run no other command in its place unless the user asks; `inspect` is the named alternative when a whole-schema answer would do.
