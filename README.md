@@ -140,12 +140,18 @@ unresolved endpoint is a finding, not a failed read, so the exit code stays `0`.
 acceptable. An `error` finding under `inspect` still exits 0 and appears on stderr.
 
 Exit `0` reports the read's outcome, not whether `stdout` accepted any bytes or a reader received
-them. A broken pipe (`EPIPE`) is not an error: `a5er tables big.a5er | head -n 3` exits `0` (or `1`
-for a file that could not be read), the writer stops without crashing, and the read's own outcome is
-kept — even when the first write meets `EPIPE` and no bytes are accepted. Two other outcomes are
-failures with their own code: generating the output can fail (`70`), and a write to `stdout` that
-fails for a reason other than a broken pipe, or a `stdout` that closes before the output completes
-without one, exits `74`. `70` and `74` belong to the three listing commands, and `74` outranks `70`.
+them. The three listing commands handle a reader that goes away: `tables`, `columns` and `relations`
+write through a writer that treats a broken pipe (`EPIPE`) as a closed reader, stops without
+crashing and keeps the read's outcome — even when the first write meets `EPIPE` and no bytes are
+accepted. `a5er tables big.a5er | head -n 3` therefore leaves the `a5er` exit code at `0` (or `1`
+for a file that could not be read), though a shell without `pipefail` takes the pipeline's status
+from `head`, which can be `0` even when `a5er` exits `1`. `inspect` and `validate` take another
+path: they write their finished bytes synchronously, without that handling, so a reader that has
+gone can end them with an unhandled `EPIPE` error instead of an exit code that reports the read.
+Two other outcomes are failures with their own code: generating the output can fail (`70`), and a
+write to `stdout` that fails for a reason other than a broken pipe, or a `stdout` that closes before
+the output completes without one, exits `74`. `70` and `74` belong to the three listing commands,
+and `74` outranks `70`.
 
 These codes describe the read and the attempt to write, not delivery. After `70`, after `74` and
 after a pipe that closed early, `stdout` may hold any prefix of the output or nothing, so discard it
