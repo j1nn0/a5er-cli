@@ -1,6 +1,6 @@
 ---
 name: a5er-cli
-description: Reads A5:SQL Mk-2 ER diagram files (.a5er) with the read-only `a5er` CLI. `inspect` and `validate` return one JSON envelope of entities, views, relations, diagnostics, unsupported constructs and completeness counts; `tables`, `columns` and `relations` answer focused questions (text by default, one JSON envelope with `--format json`). Use for any request to inspect, summarize, validate or lint a .a5er file, or to answer questions about the tables, columns or relationships it defines, even when the user does not name the CLI.
+description: Reads A5:SQL Mk-2 ER diagram files (.a5er) with the read-only `a5er` CLI. The CLI is the only reader of the file, so take every fact from its output and never open the .a5er text yourself (no Read, cat or grep), not even to look first and not when the CLI is missing. `inspect` and `validate` return one JSON envelope of entities, views, relations, diagnostics, unsupported constructs and completeness counts; `tables`, `columns` and `relations` answer focused questions (text by default, one JSON envelope with `--format json`). Use for any request to inspect, summarize, validate or lint a .a5er file, or to answer questions about the tables, columns or relationships it defines, even when the user does not name the CLI.
 compatibility: Requires Node.js >= 24 and the `a5er` CLI on PATH.
 ---
 
