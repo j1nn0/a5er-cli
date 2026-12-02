@@ -25,3 +25,20 @@ export {
   projectTables,
   toTablesEnvelope,
 } from './tables.js';
+
+export {
+  INDEXES_COMMAND,
+  INDEXES_ENTITY_KEYS,
+  INDEXES_ENVELOPE_KEYS,
+  INDEXES_OBJECTS_KEYS,
+  INDEXES_RECORDS_KEYS,
+  INDEXES_RESULT_KEYS,
+  INDEXES_SELECTION_KEYS,
+  INDEXES_SELECTION_POLICY,
+  INDEXES_SPAN_KEYS,
+  INDEXES_SUMMARY_KEYS,
+  INDEXES_UNRECOGNISED_KEYS,
+  buildIndexesEnvelope,
+  selectIndexesEntity,
+} from './indexes.js';
+export type { IndexesSelection, IndexesSelectionContext } from './indexes.js';

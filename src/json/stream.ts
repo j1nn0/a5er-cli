@@ -35,7 +35,12 @@
  * `strictReplacer` gains an `export` and no behaviour (§5.8, S-3).
  */
 
-import type { JsonColumnsEnvelope, JsonRelationsEnvelope, JsonTablesEnvelope } from './envelope.js';
+import type {
+  JsonColumnsEnvelope,
+  JsonIndexesEnvelope,
+  JsonRelationsEnvelope,
+  JsonTablesEnvelope,
+} from './envelope.js';
 import { strictReplacer } from './serialize.js';
 
 /** At most this many code units per escaped string slice (§5.10). */
@@ -230,7 +235,7 @@ function* buffered(source: Iterable<string>): Generator<string, void, undefined>
 
 /** Every piece of the document, ending with the one newline the command writes (§3.6). */
 function* documentPieces(
-  document: JsonTablesEnvelope | JsonColumnsEnvelope | JsonRelationsEnvelope,
+  document: JsonTablesEnvelope | JsonColumnsEnvelope | JsonRelationsEnvelope | JsonIndexesEnvelope,
 ): Generator<string, void, undefined> {
   // The root holder is `{ '': document }`, which is what `JSON.stringify` hands its replacer.
   const root: Record<string, unknown> = { '': document };
@@ -239,15 +244,16 @@ function* documentPieces(
 }
 
 /**
- * Encode a projection document — `tables` or `columns` — as bounded JSON chunks (§5.10).
+ * Encode a projection document — `tables`, `columns`, `relations` or `indexes` — as bounded JSON
+ * chunks (§5.10, `docs/proposals/indexes-command.md` §8.1).
  *
- * The encoder is the shape's: both documents are plain JSON values with no `undefined` member, so the
- * same strict replacer applies. The iterable is lazy: each `next()` buffers one chunk and returns it.
- * The last chunk ends with `\n`, so the whole stream is one JSON document plus the newline that
- * ends it.
+ * The encoder is the shape's: every one of these documents is a plain JSON value with no
+ * `undefined` member, so the same strict replacer applies. The iterable is lazy: each `next()`
+ * buffers one chunk and returns it. The last chunk ends with `\n`, so the whole stream is one JSON
+ * document plus the newline that ends it.
  */
 export function encodeJson(
-  document: JsonTablesEnvelope | JsonColumnsEnvelope | JsonRelationsEnvelope,
+  document: JsonTablesEnvelope | JsonColumnsEnvelope | JsonRelationsEnvelope | JsonIndexesEnvelope,
 ): Iterable<string> {
   return buffered(documentPieces(document));
 }

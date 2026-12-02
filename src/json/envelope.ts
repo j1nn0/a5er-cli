@@ -939,7 +939,8 @@ export type JsonDocument =
   | JsonSchemaDocument
   | JsonTablesEnvelope
   | JsonColumnsEnvelope
-  | JsonRelationsEnvelope;
+  | JsonRelationsEnvelope
+  | JsonIndexesEnvelope;
 
 /**
  * `a5er tables --format json` for a read that is not fatal (§5.2).
@@ -1234,6 +1235,158 @@ export interface JsonRelationsEnvelopeFailed {
 }
 
 export type JsonRelationsEnvelope = JsonRelationsEnvelopeRead | JsonRelationsEnvelopeFailed;
+
+/**
+ * The one command that lists per-entity index records (`docs/proposals/indexes-command.md` §8).
+ *
+ * It is deliberately not a member of `JsonCommand`, like `tables`, `columns` and `relations`:
+ * `inspect` and `validate` keep their envelope, field for field.
+ */
+export type JsonIndexesCommand = 'indexes';
+
+/**
+ * What the operand selected, echoed into the document (§8.2).
+ *
+ * `name` is the argv operand, not file text; `sectionIndex` is the section the one exact decoded
+ * `PName` match was declared in. Whole-diagram scope is `null`, never a placeholder.
+ */
+export interface JsonIndexesSelection {
+  readonly name: string;
+  readonly sectionIndex: number;
+}
+
+/**
+ * Every object of the inspect envelope's `schema.objects`, by kind (§8.2).
+ *
+ * The three counts sum to its length, because they are the only kinds it holds; views and subtypes
+ * are counted here and never listed, so no object is silently missing from the document.
+ */
+export interface JsonIndexesObjects {
+  readonly entity: number;
+  readonly view: number;
+  readonly subtype: number;
+}
+
+/**
+ * One listed entity (§8.2).
+ *
+ * `objectIndex` is a position into the inspect envelope's `schema.objects`, not a counter of rows:
+ * views and subtypes are the gaps and are never renumbered, so it is the join key back to the full
+ * model. `indexes` is the shipped `JsonIndexes` record (`jsonIndexes`), deep-equal to
+ * `schema.objects[objectIndex].indexes` of `inspect`; an entity that declares no index record is
+ * still listed, with three empty arrays.
+ */
+export interface JsonIndexesEntity {
+  readonly objectIndex: number;
+  /** The entity's section. */
+  readonly sectionIndex: number;
+  /** The object's `span`: its last `PName` line, else its header line. */
+  readonly span: JsonSpan;
+  /** `pname.value`, or `null` when the entity declares no `PName`; `''` stays `''`. */
+  readonly pname: string | null;
+  readonly lname: string | null;
+  readonly indexes: JsonIndexes;
+}
+
+/** How many records of each source kind the listed entities declare (§8.4). */
+export interface JsonIndexesRecords {
+  readonly canonical: number;
+  readonly legacy: number;
+  readonly legacyOptions: number;
+}
+
+/**
+ * What the listed entities declare that the model cannot classify (§8.4).
+ *
+ * The four categories are not exclusive: `records` is the size of their **union**, so a record in two
+ * of them is counted once here and once in each category. `legacyUnrecognised` is the only category a
+ * legacy record with `shape: 'unrecognised'` enters — its uniqueness is not claimed, so it is not
+ * also counted as unknown. `IndexOption` records are never unrecognised: they are `undocumented` by
+ * design and are counted in `records.legacyOptions` alone.
+ */
+export interface JsonIndexesUnrecognised {
+  readonly records: number;
+  readonly uniquenessUnknown: number;
+  readonly legacyUnrecognised: number;
+  readonly shortIndexInfo: number;
+  readonly longIndexInfo: number;
+}
+
+/**
+ * Counts over the entities this document lists (§8.4).
+ *
+ * Every field is new in this command and adds counting to facts `inspect` already publishes; nothing
+ * is interpreted. Selection narrows the entities and therefore these counts, while `objects`,
+ * `status`, `diagnostics`, `unsupported` and `completeness` stay document-wide.
+ *
+ * `withBothSources` counts an entity with at least one canonical `IndexInfo` **and** at least one
+ * record of the legacy spelling (`Index` or `IndexOption`) — a statement about the file's spellings,
+ * never a claim that two records describe the same object. It is not a diagnostic.
+ */
+export interface JsonIndexesSummary {
+  /** Entities listed: `result.entities.length`. */
+  readonly entities: number;
+  readonly withRecords: number;
+  readonly withoutRecords: number;
+  readonly withBothSources: number;
+  readonly records: JsonIndexesRecords;
+  readonly unrecognised: JsonIndexesUnrecognised;
+}
+
+/**
+ * The projection of the index records of every listed entity (§8.2).
+ *
+ * `selection` is the only member the operand narrows; `objects` is document-wide, so
+ * `entity + view + subtype` equals `schema.objects.length` of `inspect` even for a selection.
+ */
+export interface JsonIndexesResult {
+  /** `null` for whole-diagram scope; the matched operand and section otherwise. */
+  readonly selection: JsonIndexesSelection | null;
+  readonly objects: JsonIndexesObjects;
+  /** Every `[Entity]` in file order, or exactly the selected one; zero records is not an absence. */
+  readonly entities: readonly JsonIndexesEntity[];
+  readonly summary: JsonIndexesSummary;
+}
+
+/** `a5er indexes --format json` for a read that is not fatal. */
+export interface JsonIndexesEnvelopeRead {
+  readonly contractVersion: typeof CONTRACT_VERSION;
+  readonly tool: {
+    readonly name: typeof TOOL_NAME;
+    readonly version: typeof TOOL_VERSION;
+  };
+  readonly command: JsonIndexesCommand;
+  readonly status: 'ok' | 'degraded';
+  readonly source: JsonSource;
+  readonly limits: JsonLimits;
+  readonly result: JsonIndexesResult;
+  readonly unsupported: readonly JsonUnsupported[];
+  readonly diagnostics: readonly JsonDiagnostic[];
+  readonly completeness: JsonCompleteness;
+  /** Type-level only: an indexes envelope never has a `schema` key. Not emitted. */
+  readonly schema?: never;
+}
+
+/** `a5er indexes --format json` for a fatal read: no source, no result and no counts. */
+export interface JsonIndexesEnvelopeFailed {
+  readonly contractVersion: typeof CONTRACT_VERSION;
+  readonly tool: {
+    readonly name: typeof TOOL_NAME;
+    readonly version: typeof TOOL_VERSION;
+  };
+  readonly command: JsonIndexesCommand;
+  readonly status: 'failed';
+  readonly source: null;
+  readonly limits: JsonLimits;
+  readonly result: null;
+  readonly unsupported: readonly JsonUnsupported[];
+  readonly diagnostics: readonly JsonDiagnostic[];
+  readonly completeness: null;
+  readonly schema?: never;
+}
+
+/** The two arms of an indexes document: a read that produced a projection, and a rejected read. */
+export type JsonIndexesEnvelope = JsonIndexesEnvelopeRead | JsonIndexesEnvelopeFailed;
 
 /** Re-exported for `serialize.ts`'s narrowing; keeps the JSON layer's imports in one place. */
 export type { ObjectPosition, RawElement, RelationPosition, Span };
