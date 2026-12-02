@@ -44,8 +44,7 @@
 
 import { DEFAULT_RESOURCE_BUDGETS } from './budget/index.js';
 import { VERSION } from './index.js';
-import { runColumnsCommand } from './columns-command.js';
-import { runRelationsCommand } from './relations-command.js';
+import { resolveCommand } from './commands.js';
 import type {
   JsonColumnsCommand,
   JsonCommand,
@@ -54,7 +53,6 @@ import type {
 } from './json/index.js';
 import { serialize, toJsonString } from './json/index.js';
 import { createPipeline } from './pipeline.js';
-import { runTablesCommand } from './tables-command.js';
 import type { Integration } from './validate/index.js';
 import { integrate } from './validate/index.js';
 
@@ -422,42 +420,7 @@ function main(argv: readonly string[]): Invocation {
  * (§7.2 rule 1).
  */
 const invocation = main(process.argv.slice(2));
-if (invocation.kind === 'tables') {
-  process.exitCode = await runTablesCommand({
-    path: invocation.path,
-    format: invocation.format,
-    stdout: process.stdout,
-    stderr: process.stderr,
-    // The read's code is assigned before the first write (§7.2 item 1), so a process that dies
-    // mid-output still reports what the read found; the writer's result replaces it below.
-    onPhaseACode: (code): void => {
-      process.exitCode = code;
-    },
-  });
-} else if (invocation.kind === 'columns') {
-  process.exitCode = await runColumnsCommand({
-    path: invocation.path,
-    name: invocation.name,
-    format: invocation.format,
-    stdout: process.stdout,
-    stderr: process.stderr,
-    // The read's or the selection's code is assigned before the first write (§7.2 item 1).
-    onPhaseACode: (code): void => {
-      process.exitCode = code;
-    },
-  });
-} else if (invocation.kind === 'relations') {
-  process.exitCode = await runRelationsCommand({
-    path: invocation.path,
-    format: invocation.format,
-    stdout: process.stdout,
-    stderr: process.stderr,
-    // The read's code is assigned before the first write (§7.2 item 1).
-    onPhaseACode: (code): void => {
-      process.exitCode = code;
-    },
-  });
-} else {
+if (invocation.kind === 'result') {
   const result = invocation.result;
   if (result.stdout !== '') {
     process.stdout.write(result.stdout);
@@ -466,4 +429,20 @@ if (invocation.kind === 'tables') {
     process.stderr.write(result.stderr);
   }
   process.exitCode = result.code;
+} else {
+  // The one dispatch site for the three view commands (`src/commands.ts`, §10.2 item 1). The
+  // entry's own `execute` takes no budget: this process cannot supply or replace one.
+  process.exitCode = await resolveCommand(invocation.kind).execute({
+    path: invocation.path,
+    name: invocation.kind === 'columns' ? invocation.name : undefined,
+    format: invocation.format,
+    stdout: process.stdout,
+    stderr: process.stderr,
+    // The read's (or the selection's) code is assigned before the first write (§7.2 item 1), so a
+    // process that dies mid-output still reports what the read found; the writer's result replaces
+    // it below.
+    onPhaseACode: (code): void => {
+      process.exitCode = code;
+    },
+  });
 }

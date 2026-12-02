@@ -211,7 +211,11 @@ function* rowPieces(row: JsonTableRow, widths: ColumnWidths): Generator<string, 
  *
  * Emitted item by item, never joined: 30,000 sections give a long line, not a long string.
  */
-function* sectionListPieces(sectionIndexes: readonly number[]): Generator<string, void, undefined> {
+// Exported only, nothing moved: the `indexes` text renderer calls these note helpers and their
+// bytes must not drift (`docs/proposals/indexes-command.md` §10.1, WU-1).
+export function* sectionListPieces(
+  sectionIndexes: readonly number[],
+): Generator<string, void, undefined> {
   yield sectionIndexes.length === 1 ? 'section ' : 'sections ';
   let first = true;
   for (const sectionIndex of sectionIndexes) {
@@ -274,7 +278,7 @@ function* effectiveNotePieces(rows: readonly JsonTableRow[]): Generator<string, 
 }
 
 /** The unsupported note: a count per kind, `0` included, kinds in first-appearance order (§4.8). */
-function* unsupportedNotePieces(
+export function* unsupportedNotePieces(
   unsupported: readonly JsonUnsupported[],
 ): Generator<string, void, undefined> {
   if (unsupported.length === 0) {
@@ -308,7 +312,7 @@ function* unsupportedNotePieces(
 }
 
 /** One diagnostic group: fixed prefix, then one location per diagnostic in envelope order (§4.8). */
-function* diagnosticGroupPieces(
+export function* diagnosticGroupPieces(
   group: {
     readonly severity: JsonDiagnostic['severity'];
     readonly code: string;
@@ -332,7 +336,7 @@ function* diagnosticGroupPieces(
 }
 
 /** The diagnostics summary and one group line per `(severity, code)` (§4.8). */
-function* diagnosticsNotePieces(
+export function* diagnosticsNotePieces(
   diagnostics: readonly JsonDiagnostic[],
 ): Generator<string, void, undefined> {
   const perSeverity: Record<JsonDiagnostic['severity'], number> = {
@@ -373,7 +377,7 @@ function* diagnosticsNotePieces(
 }
 
 /** The completeness note, and the warning when lines are unaccounted for (§4.8, §4.9). */
-function* completenessNotePieces(
+export function* completenessNotePieces(
   completeness: JsonCompleteness | null,
 ): Generator<string, void, undefined> {
   if (completeness === null) {

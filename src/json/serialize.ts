@@ -460,7 +460,9 @@ function jsonField(field: DecodedField): JsonField {
   };
 }
 
-function jsonIndexInfo(index: DecodedIndexes['canonical'][number]): JsonIndexInfo {
+// Exported only, nothing moved: `indexes` publishes these record shapes
+// (`docs/proposals/indexes-command.md` §10.1, WU-1). Adding `export` emits no byte.
+export function jsonIndexInfo(index: DecodedIndexes['canonical'][number]): JsonIndexInfo {
   return {
     name: jsonValue(index.name),
     uniqueness: jsonOptionalValue(index.uniqueness),
@@ -474,7 +476,7 @@ function jsonIndexInfo(index: DecodedIndexes['canonical'][number]): JsonIndexInf
   };
 }
 
-function jsonLegacyIndex(index: DecodedIndexes['legacy'][number]): JsonLegacyIndex {
+export function jsonLegacyIndex(index: DecodedIndexes['legacy'][number]): JsonLegacyIndex {
   return {
     shape: index.shape,
     name: jsonOptionalValue(index.name),
@@ -487,7 +489,7 @@ function jsonLegacyIndex(index: DecodedIndexes['legacy'][number]): JsonLegacyInd
   };
 }
 
-function jsonIndexOption(option: DecodedIndexes['legacyOptions'][number]): JsonIndexOption {
+export function jsonIndexOption(option: DecodedIndexes['legacyOptions'][number]): JsonIndexOption {
   return {
     shape: option.shape,
     payload: jsonValue(option.payload),
@@ -498,7 +500,7 @@ function jsonIndexOption(option: DecodedIndexes['legacyOptions'][number]): JsonI
 }
 
 /** Both index spellings, in declaration order; the role is the profile's label, not a filter. */
-function jsonIndexes(indexes: DecodedIndexes): JsonIndexes {
+export function jsonIndexes(indexes: DecodedIndexes): JsonIndexes {
   return {
     canonical: indexes.canonical.map(jsonIndexInfo),
     legacy: indexes.legacy.map(jsonLegacyIndex),

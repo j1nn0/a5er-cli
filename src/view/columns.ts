@@ -32,6 +32,7 @@ import type { ClassifiedSection } from '../schema/index.js';
 import type { ObjectIdentity } from '../semantic/index.js';
 import type { Integration, IntegrationInput } from '../validate/index.js';
 import { isLoadedInput } from '../validate/index.js';
+import { COLUMNS_SELECTION_POLICY, selectObject } from './selection.js';
 
 /** The command whose document carries one object's columns. */
 export const COLUMNS_COMMAND = 'columns';
@@ -66,26 +67,27 @@ export type ColumnsSelection =
 /**
  * The one object whose decoded `PName` equals `name`, or why there is not exactly one.
  *
- * `identities` already holds every entity, view and subtype with a decoded name, in file order, so
- * this is one walk and no second interpretation of `PName`. Case is preserved on both sides: `A` and
- * `a` are different objects.
+ * The walk is `view/selection.ts`'s (`docs/proposals/indexes-command.md` §10.1, WU-1); this
+ * function only maps its neutral answer onto this command's arms, with the policy `columns` can
+ * answer for — entities and views. `ineligible` therefore means exactly `Subtype` here, and the
+ * `subtype` arm keeps its section index for the existing exit-`4` line.
  */
 export function selectColumnsObject(
   identities: readonly ObjectIdentity[],
   name: string,
 ): ColumnsSelection {
-  const matches = identities.filter((identity) => identity.pname === name);
+  const selection = selectObject(identities, name, COLUMNS_SELECTION_POLICY);
 
-  if (matches.length === 0) return { kind: 'none' };
-  if (matches.length > 1) {
-    return { kind: 'ambiguous', sectionIndexes: matches.map((match) => match.sectionIndex) };
+  switch (selection.kind) {
+    case 'selected':
+      return { kind: 'selected', identity: selection.identity };
+    case 'none':
+      return { kind: 'none' };
+    case 'ambiguous':
+      return { kind: 'ambiguous', sectionIndexes: selection.sectionIndexes };
+    case 'ineligible':
+      return { kind: 'subtype', sectionIndex: selection.identity.sectionIndex };
   }
-
-  const match = matches[0];
-  if (match === undefined) return { kind: 'none' };
-  return match.kind === 'Subtype'
-    ? { kind: 'subtype', sectionIndex: match.sectionIndex }
-    : { kind: 'selected', identity: match };
 }
 
 /** The four positions of a span, copied member by member — the JSON layer's own shape. */
