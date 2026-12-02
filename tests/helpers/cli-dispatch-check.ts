@@ -15,16 +15,24 @@
  *
  * **The rules, one function each** (§10.2 item 2):
  *
- * 1. the runtime imports are exactly the allowed `(specifier, name)` pairs, each a plain named import
- *    with no alias, no `type` modifier inside the braces, no default, no namespace, no side-effect-only
- *    form, no dynamic `import(` and no `require(`; type-only imports are allowed only from
- *    `./json/index.js` and `./validate/index.js` with the four/single name listed;
+ * 1. the runtime imports are **exactly** the allowed `(specifier, name)` pairs — all 7 modules and
+ *    all 8 pairs must be present and nothing else — each a plain named import with no alias, no
+ *    `type` modifier inside the braces, no default, no namespace, no side-effect-only form, no
+ *    dynamic `import(` and no `require(`; an import list that names no binding is rejected, the
+ *    canonical `resolveCommand` binding must exist (an occurrence count alone is not enough), and
+ *    type-only imports are allowed only from `./json/index.js`, `./validate/index.js` and
+ *    `./commands.js` with the names listed;
  * 2. the identifier `resolveCommand` occurs exactly twice: its import and the dispatch;
- * 3. exactly one `.execute(` and its receiver is `resolveCommand(<balanced arguments>)` immediately
- *    preceded by `await`;
+ * 3. exactly one `.execute` and it is a **call** — `.execute(` followed by a balanced argument list
+ *    — whose receiver is `resolveCommand(<balanced arguments>)` immediately preceded by `await`; a
+ *    bare `.execute` reference is rejected;
  * 4. no `run…Command`, `COMMAND_TABLE`, `entry` or `pipeline` identifier;
  * 5. `createPipeline` and `DEFAULT_RESOURCE_BUDGETS` occur exactly twice each — their import and the
  *    one envelope call — and `DEFAULT_RESOURCE_BUDGETS` is only ever read as `.envelope`.
+ *
+ * **Line terminators.** `LF`, `CRLF`, `CR`, `U+2028` and `U+2029` all end a `//` comment and the
+ * shebang, so a banned import after a comment is never swallowed; a raw line terminator inside a
+ * quoted string is unterminated syntax and fails closed.
  *
  * **What it does not check:** computed or dynamic access, anything outside `src/cli.ts`, or which
  * command name is passed (the argv suite owns that).
@@ -62,7 +70,19 @@ const TYPE_IMPORTS: Readonly<Record<string, readonly string[]>> = {
     'JsonTablesCommand',
   ],
   './validate/index.js': ['Integration'],
+  // The WU-1 dispatch helper is generic over the command name and its options type, so `cli.ts`
+  // imports these two type-only names from the command table: the visible type-table edit §10.2
+  // anticipates. The runtime table above is unchanged by it.
+  './commands.js': ['CommandOptionsByName', 'ViewCommandName'],
 };
+
+/** JavaScript's line terminators: `LF`, `CR`, `U+2028` and `U+2029`. */
+const LINE_TERMINATORS = new Set(['\n', '\r', '\u2028', '\u2029']);
+
+/** True for any line terminator a `//` comment, a string literal or the shebang must respect. */
+function isLineTerminator(ch: string): boolean {
+  return LINE_TERMINATORS.has(ch);
+}
 
 /** `runTablesCommand`, `runColumnsCommand`, … — the direct runner calls rule 4 forbids in `cli.ts`. */
 const RUNNER_IDENT = /^run[A-Za-z0-9_]*Command$/;
@@ -82,10 +102,11 @@ function lex(source: string): LexResult {
   let index = 0;
   let error: string | null = null;
 
-  // The shebang is not code (and would otherwise look like a `/` the lexer refuses).
+  // The shebang is not code (and would otherwise look like a `/` the lexer refuses). It ends at the
+  // first line terminator of any spelling, so a CR-only or U+2028 file is not swallowed whole.
   if (source.startsWith('#!')) {
-    const newline = source.indexOf('\n');
-    index = newline === -1 ? length : newline + 1;
+    index = 2;
+    while (index < length && !isLineTerminator(source[index] ?? '')) index += 1;
   }
 
   const push = (kind: Token['kind'], value: string): void => {
@@ -98,7 +119,12 @@ function lex(source: string): LexResult {
   };
 
   const isWhitespace = (ch: string): boolean =>
-    ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v';
+    ch === ' ' ||
+    ch === '\t' ||
+    ch === '\f' ||
+    ch === '\v' ||
+    // `LF`, `CR` (also the `CRLF` pair), `U+2028` and `U+2029` are all whitespace to the lexer.
+    isLineTerminator(ch);
 
   /** A quoted string: its text is one `string` token, escapes included, never code. */
   const readString = (quote: string): boolean => {
@@ -116,7 +142,9 @@ function lex(source: string): LexResult {
         push('string', value);
         return true;
       }
-      if (ch === '\n') return fail('unterminated string literal');
+      if (ch !== undefined && isLineTerminator(ch)) {
+        return fail('unterminated string literal');
+      }
       value += ch;
       index += 1;
     }
@@ -171,8 +199,10 @@ function lex(source: string): LexResult {
         continue;
       }
       if (ch === '/' && source[index + 1] === '/') {
-        const newline = source.indexOf('\n', index + 2);
-        index = newline === -1 ? length : newline + 1;
+        // A line comment ends at the first line terminator of any spelling (LF, CRLF, CR,
+        // U+2028, U+2029), so nothing after the comment can be hidden from the rules.
+        index += 2;
+        while (index < length && !isLineTerminator(source[index] ?? '')) index += 1;
         continue;
       }
       if (ch === '/' && source[index + 1] === '*') {
@@ -277,6 +307,9 @@ function checkImports(tokens: readonly Token[]): ImportScan {
   const nameIndexes = new Set<number>();
   const seenRuntime = new Set<string>();
   const seenType = new Set<string>();
+  // Rule 1 is an exact set: every runtime `(specifier, name)` pair the table requires is recorded
+  // here, and anything the table does not name is already a violation.
+  const foundRuntime = new Set<string>();
 
   for (let at = 0; at < tokens.length; at += 1) {
     const token = tokens[at];
@@ -362,6 +395,11 @@ function checkImports(tokens: readonly Token[]): ImportScan {
     const table = typeOnly ? TYPE_IMPORTS : RUNTIME_IMPORTS;
     const allowed = table[specifier];
     const form = typeOnly ? 'type-only' : 'runtime';
+    if (names.length === 0) {
+      violations.push(
+        `rule 1: the ${form} import from '${specifier}' names no binding; the runtime table is an exact set`,
+      );
+    }
     if (allowed === undefined) {
       violations.push(`rule 1: ${form} import from '${specifier}' is not in the allowed table`);
     } else {
@@ -376,12 +414,30 @@ function checkImports(tokens: readonly Token[]): ImportScan {
         if (!allowed.includes(name)) {
           violations.push(`rule 1: '${name}' is not an allowed ${form} export of '${specifier}'`);
         }
+        if (!typeOnly) {
+          const pair = `${specifier}\u0000${name}`;
+          if (foundRuntime.has(pair)) {
+            violations.push(`rule 1: '${name}' from '${specifier}' is imported twice`);
+          }
+          foundRuntime.add(pair);
+        }
         nameIndexes.add(nameIndex);
       }
     }
 
     if (isPunct(tokens[cursor], ';')) cursor += 1;
     at = cursor - 1;
+  }
+
+  // The exact set, the other way round: a required pair that no import declares is a violation, so
+  // deleting an import — or hiding one behind a comment the lexer now ends correctly — cannot pass.
+  for (const [specifier, allowedNames] of Object.entries(RUNTIME_IMPORTS)) {
+    for (const name of allowedNames) {
+      if (foundRuntime.has(`${specifier}\u0000${name}`)) continue;
+      violations.push(
+        `rule 1: the required runtime import '${name}' from '${specifier}' is missing; the runtime table is an exact set`,
+      );
+    }
   }
 
   return { violations, nameIndexes };
@@ -399,7 +455,8 @@ function checkDispatchRules(tokens: readonly Token[], nameIndexes: ReadonlySet<n
     );
   }
 
-  // Rule 3: exactly one `.execute(`, its receiver the canonical call, preceded by `await`.
+  // Rule 3: exactly one `.execute`, it is a **call**, its receiver the canonical call, and that
+  // call is preceded by `await`. A bare `.execute` reference (no argument list) is rejected.
   const executeSites: number[] = [];
   for (let at = 0; at + 1 < tokens.length; at += 1) {
     if (isPunct(tokens[at], '.') && isIdent(tokens[at + 1], 'execute')) executeSites.push(at);
@@ -411,6 +468,30 @@ function checkDispatchRules(tokens: readonly Token[], nameIndexes: ReadonlySet<n
   }
   for (const site of executeSites) {
     const dot = site;
+    // Call, not reference: the property must be followed by its argument list, and that list must
+    // close. `.execute;`, `.execute === f` and a truncated `.execute(` all fail closed here.
+    if (!isPunct(tokens[dot + 2], '(')) {
+      violations.push(
+        'rule 3: `.execute` is referenced, not called; the only use must be `await resolveCommand(…).execute({…})`',
+      );
+      continue;
+    }
+    let args = 0;
+    let close = -1;
+    for (let at = dot + 2; at < tokens.length; at += 1) {
+      if (isPunct(tokens[at], '(')) args += 1;
+      if (isPunct(tokens[at], ')')) {
+        args -= 1;
+        if (args === 0) {
+          close = at;
+          break;
+        }
+      }
+    }
+    if (close === -1) {
+      violations.push('rule 3: the `.execute` call has no balanced argument list');
+      continue;
+    }
     if (!isPunct(tokens[dot - 1], ')')) {
       violations.push(
         'rule 3: `.execute` must be called on `resolveCommand(…)`, not on a stored value',

@@ -28,20 +28,25 @@ const CLI_SOURCE = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
  * It is written here rather than sliced from the real file so that each FAIL case below can be one
  * textual mutation of a source that is known to pass.
  */
-const PASS_SOURCE = [
+/**
+ * §10.2 rule 1's exact runtime set plus the type-only imports `cli.ts` uses, one line per module.
+ * Every FAIL case that only changes the dispatch reuses it, so the import set stays the whole
+ * allowed set and the exact-set rule is not what those cases trip over.
+ */
+const IMPORT_SET = [
   "import { DEFAULT_RESOURCE_BUDGETS } from './budget/index.js';",
   "import { VERSION } from './index.js';",
   "import { resolveCommand } from './commands.js';",
-  "import type { JsonCommand } from './json/index.js';",
   "import { serialize, toJsonString } from './json/index.js';",
+  "import type { JsonCommand } from './json/index.js';",
   "import { createPipeline } from './pipeline.js';",
   "import type { Integration } from './validate/index.js';",
   "import { integrate } from './validate/index.js';",
   "import { quoteArg } from './text/index.js';",
-  '',
-  'const inputFor = createPipeline(DEFAULT_RESOURCE_BUDGETS.envelope);',
-  '',
-  'async function dispatch(kind: string): Promise<void> {',
+].join('\n');
+
+/** The canonical dispatch call, as one block the FAIL cases replace wholesale. */
+const DISPATCH_CALL = [
   '  process.exitCode = await resolveCommand(kind).execute({',
   '    path: "x",',
   '    name: undefined,',
@@ -52,6 +57,21 @@ const PASS_SOURCE = [
   '      process.exitCode = code;',
   '    },',
   '  });',
+].join('\n');
+
+/**
+ * A small source that satisfies every rule: the present `cli.ts` import set and one dispatch.
+ *
+ * It is written here rather than sliced from the real file so that each FAIL case below can be one
+ * textual mutation of a source that is known to pass.
+ */
+const PASS_SOURCE = [
+  IMPORT_SET,
+  '',
+  'const inputFor = createPipeline(DEFAULT_RESOURCE_BUDGETS.envelope);',
+  '',
+  'async function dispatch(kind: string): Promise<void> {',
+  DISPATCH_CALL,
   '}',
   '',
   'void dispatch;',
@@ -61,9 +81,13 @@ const PASS_SOURCE = [
   'void toJsonString;',
   'void integrate;',
   'void quoteArg;',
-  'void typeRef;',
   'type typeRef = [JsonCommand, Integration];',
 ].join('\n');
+
+/** `PASS_SOURCE` with the whole dispatch call replaced by `replacement`'s lines. */
+function withDispatch(replacement: readonly string[]): string {
+  return PASS_SOURCE.replace(DISPATCH_CALL, replacement.join('\n'));
+}
 
 /** Run the check and flatten the violations into one searchable string. */
 function check(source: string): string {
@@ -185,6 +209,50 @@ describe('rule 1 — the allowed import set', () => {
       "rule 1: the specifier './json/index.js' is imported twice",
     );
   });
+
+  it('rejects a required runtime import that is missing (exact set)', () => {
+    expectFailure(
+      PASS_SOURCE.replace("import { VERSION } from './index.js';\n", ''),
+      "rule 1: the required runtime import 'VERSION' from './index.js' is missing",
+    );
+    expectFailure(
+      PASS_SOURCE.replace(
+        "import { serialize, toJsonString } from './json/index.js';",
+        "import { serialize } from './json/index.js';",
+      ),
+      "rule 1: the required runtime import 'toJsonString' from './json/index.js' is missing",
+    );
+    expectFailure(
+      PASS_SOURCE.replace("import { DEFAULT_RESOURCE_BUDGETS } from './budget/index.js';\n", ''),
+      "rule 1: the required runtime import 'DEFAULT_RESOURCE_BUDGETS' from './budget/index.js' is missing",
+    );
+  });
+
+  it('rejects an import list that names no binding', () => {
+    expectFailure(
+      PASS_SOURCE.replace(
+        "import { serialize, toJsonString } from './json/index.js';",
+        "import {} from './json/index.js';",
+      ),
+      "rule 1: the runtime import from './json/index.js' names no binding",
+    );
+  });
+
+  it('rejects a local resolver that merely keeps the identifier count at two', () => {
+    // The identifier occurs exactly twice (the local function and the call), so rule 2 alone cannot
+    // tell this apart from the import: the exact-set rule must.
+    const source = [
+      PASS_SOURCE.replace("import { resolveCommand } from './commands.js';\n", ''),
+      'function resolveCommand(kind: string): string {',
+      '  return kind;',
+      '}',
+    ].join('\n');
+
+    expectFailure(
+      source,
+      "rule 1: the required runtime import 'resolveCommand' from './commands.js' is missing",
+    );
+  });
 });
 
 describe('rule 2 — resolveCommand occurs exactly twice', () => {
@@ -235,6 +303,27 @@ describe('rule 3 — exactly one awaited dispatch call', () => {
     expectFailure(
       `${PASS_SOURCE}\nconst other = { execute: (): void => {} };\nother.execute();`,
       'rule 3: `.execute` occurs 2 times',
+    );
+  });
+
+  it('rejects a bare `.execute` reference with no call', () => {
+    expectFailure(
+      withDispatch([
+        '  const pending = resolveCommand(kind).execute;',
+        '  await pending({ path: "x" });',
+      ]),
+      'rule 3: `.execute` is referenced, not called',
+    );
+    expectFailure(
+      withDispatch(['  process.exitCode = await resolveCommand(kind).execute;']),
+      'rule 3: `.execute` is referenced, not called',
+    );
+  });
+
+  it('rejects an `.execute` call whose argument list never closes', () => {
+    expectFailure(
+      withDispatch(['  process.exitCode = await resolveCommand(kind).execute({ path: "x" }']),
+      'rule 3: the `.execute` call has no balanced argument list',
     );
   });
 });
@@ -317,5 +406,58 @@ describe('the lexer fails closed', () => {
     expectFailure(`${PASS_SOURCE}\nconst open = \`text;`, 'unterminated template literal');
     expectFailure(`${PASS_SOURCE}\nconst open = "text;`, 'unterminated string literal');
     expectFailure(`${PASS_SOURCE}\n/* open`, 'unterminated block comment');
+  });
+});
+
+describe('line terminators (§10.2 item 2)', () => {
+  /** An unapproved dispatcher and its use: a violation wherever it is reached. */
+  const BANNED_IMPORT = [
+    "import { executeView } from './view-dispatch.js';",
+    'const extra = executeView;',
+    'void extra;',
+  ].join('\n');
+
+  const TERMINATORS: readonly (readonly [string, string])[] = [
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+    ['CR', '\r'],
+    ['U+2028', '\u2028'],
+    ['U+2029', '\u2029'],
+  ];
+
+  for (const [label, terminator] of TERMINATORS) {
+    it(`does not let a // comment swallow the next import (${label})`, () => {
+      const source = [PASS_SOURCE, '// note', BANNED_IMPORT, ''].join(terminator);
+
+      expectFailure(
+        source,
+        "rule 1: runtime import from './view-dispatch.js' is not in the allowed table",
+      );
+    });
+
+    it(`accepts a comment-only mention of the same text (${label})`, () => {
+      const source = [
+        PASS_SOURCE,
+        '// import { executeView } from "./view-dispatch.js";',
+        '// const extra = executeView; void extra;',
+        '',
+      ].join(terminator);
+
+      expect(checkCliDispatch(source)).toEqual([]);
+    });
+  }
+
+  it('ends a shebang at a CR or U+2028 terminator instead of swallowing the file', () => {
+    const source = `#!/usr/bin/env node${'\u2028'}${PASS_SOURCE}`;
+    expect(checkCliDispatch(source)).toEqual([]);
+
+    const withBanned = `#!/usr/bin/env node${'\r'}${PASS_SOURCE.replace(
+      "import { resolveCommand } from './commands.js';\n",
+      `${"import { resolveCommand } from './commands.js';"}\n${BANNED_IMPORT}`,
+    )}`;
+    expectFailure(
+      withBanned,
+      "rule 1: runtime import from './view-dispatch.js' is not in the allowed table",
+    );
   });
 });

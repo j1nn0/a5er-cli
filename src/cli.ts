@@ -45,6 +45,7 @@
 import { DEFAULT_RESOURCE_BUDGETS } from './budget/index.js';
 import { VERSION } from './index.js';
 import { resolveCommand } from './commands.js';
+import type { CommandOptionsByName, ViewCommandName } from './commands.js';
 import type {
   JsonColumnsCommand,
   JsonCommand,
@@ -410,6 +411,57 @@ function main(argv: readonly string[]): Invocation {
   }
 }
 
+/** The three `Invocation` arms a `src/commands.ts` entry runs. */
+type ViewInvocation = Extract<Invocation, { readonly kind: ViewCommandName }>;
+
+/**
+ * Run one view command through its table entry.
+ *
+ * The one place the CLI calls `execute` (T-39f rule 3), and generic so the command name and the
+ * options agree: `Name` selects that command's own options type, which is why `columns` requires
+ * its name operand and `tables`/`relations` do not. The entry still takes no `pipeline`, so this
+ * process cannot supply or replace one.
+ */
+async function dispatch<Name extends ViewCommandName>(
+  name: Name,
+  options: CommandOptionsByName[Name],
+): Promise<number> {
+  const code = await resolveCommand(name).execute(options);
+  return code;
+}
+
+/**
+ * Dispatch one parsed view invocation: its own options, and nothing it cannot own.
+ *
+ * Each arm builds the options literal for that one command, so the compiler checks it against that
+ * command's type (`columns` with its name, the other two without) instead of a shared shape. The
+ * writer's own result becomes the exit code, exactly as before.
+ */
+function dispatchView(invocation: ViewInvocation): Promise<number> {
+  // The read's (or the selection's) code is assigned before the first write (§7.2 item 1), so a
+  // process that dies mid-output still reports what the read found; the writer's result replaces
+  // it when it resolves.
+  const onPhaseACode = (code: number): void => {
+    process.exitCode = code;
+  };
+  const shared = {
+    path: invocation.path,
+    format: invocation.format,
+    stdout: process.stdout,
+    stderr: process.stderr,
+    onPhaseACode,
+  };
+
+  switch (invocation.kind) {
+    case 'tables':
+      return dispatch('tables', shared);
+    case 'columns':
+      return dispatch('columns', { ...shared, name: invocation.name });
+    case 'relations':
+      return dispatch('relations', shared);
+  }
+}
+
 /*
  * `tables`, `columns` and `relations` write through the bounded writer and resolve with their exit
  * code; `inspect` and `validate` keep the synchronous write below. `process.exit()` is never called:
@@ -430,19 +482,5 @@ if (invocation.kind === 'result') {
   }
   process.exitCode = result.code;
 } else {
-  // The one dispatch site for the three view commands (`src/commands.ts`, §10.2 item 1). The
-  // entry's own `execute` takes no budget: this process cannot supply or replace one.
-  process.exitCode = await resolveCommand(invocation.kind).execute({
-    path: invocation.path,
-    name: invocation.kind === 'columns' ? invocation.name : undefined,
-    format: invocation.format,
-    stdout: process.stdout,
-    stderr: process.stderr,
-    // The read's (or the selection's) code is assigned before the first write (§7.2 item 1), so a
-    // process that dies mid-output still reports what the read found; the writer's result replaces
-    // it below.
-    onPhaseACode: (code): void => {
-      process.exitCode = code;
-    },
-  });
+  process.exitCode = await dispatchView(invocation);
 }

@@ -7,10 +7,12 @@
  * - `resolveCommand(n) === COMMAND_TABLE[n]` for every entry, and the table and its entries frozen;
  * - a copied entry still runs the original closure, and `execute` takes no `pipeline`, so copying or
  *   rebuilding an entry cannot swap the pipeline the command runs on;
- * - an entry built by the factory from a probe budget **refuses and admits according to that budget**
- *   when its own `execute` runs, so `entry.budget` and the pipeline are the same configuration;
- * - `columns` still requires its name at the options-type level (a compile-time check) and the
- *   shared dispatch shape refuses a name-less call instead of inventing one;
+ * - an entry built by the factory from a probe budget **refuses and admits according to that
+ *   budget** when its own `execute` runs, so `entry.budget` and the pipeline are the same
+ *   configuration — and a later mutation of the caller's budget object cannot split them;
+ * - the per-command option types are real: `COMMAND_TABLE.columns.execute(…)` and
+ *   `resolveCommand('columns').execute(…)` require `name` at the type level (both `@ts-expect-error`
+ *   checks below), while `tables` and `relations` require none — and the positive calls compile;
  * - the table lists exactly `tables`, `columns` and `relations` — no `indexes` entry — and
  *   `DEFAULT_RESOURCE_BUDGETS` still has exactly its two keys.
  *
@@ -22,9 +24,9 @@ import { describe, expect, it } from 'vitest';
 import type { ResourceBudget } from '../src/budget/index.js';
 import { DEFAULT_RESOURCE_BUDGETS } from '../src/budget/index.js';
 import { runColumnsCommand } from '../src/columns-command.js';
-import type { CommandExecutionOptions, CommandRun, ViewCommandName } from '../src/commands.js';
+import type { CommandEntry, CommandRun, ViewCommandName } from '../src/commands.js';
 import { COMMAND_TABLE, entry, resolveCommand } from '../src/commands.js';
-import type { OutputStream, WriteOutcome } from '../src/io/stdout.js';
+import type { OutputStream } from '../src/io/stdout.js';
 import { runTablesCommand } from '../src/tables-command.js';
 import { stage } from './helpers/stage.js';
 
@@ -80,21 +82,28 @@ const PROFILES_OVER_SEM07: ResourceBudget = {
 /** The names the table must have, in declaration order. */
 const TABLE_NAMES: readonly ViewCommandName[] = ['tables', 'columns', 'relations'];
 
-/** Run one entry's `execute` over a staged fixture and return its code and both streams. */
-async function runEntry(
-  command: { readonly execute: (options: CommandExecutionOptions) => Promise<number> },
-  path: string,
-  name?: string,
+/** The probe's runner: the real `tables` runner on whatever pipeline the entry owns. */
+const probeRun: CommandRun<'tables'> = (pipeline, options) =>
+  runTablesCommand({ ...options, pipeline });
+
+/** A probe entry on a budget the test supplies. */
+function probe(budget: ResourceBudget): CommandEntry<'tables'> {
+  return entry('tables', probeRun, budget);
+}
+
+/**
+ * Run one entry's `execute` over a staged fixture and return its code and both streams.
+ *
+ * `build` receives the two collecting streams and returns that command's own options object, so
+ * each command's options type is checked by the compiler exactly as it would be at the CLI.
+ */
+async function runEntry<Options>(
+  command: { readonly execute: (options: Options) => Promise<number> },
+  build: (streams: { readonly stdout: OutputStream; readonly stderr: OutputStream }) => Options,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const stdout = new CollectingStream();
   const stderr = new CollectingStream();
-  const code = await command.execute({
-    path,
-    name,
-    format: 'json',
-    stdout,
-    stderr,
-  });
+  const code = await command.execute(build({ stdout, stderr }));
   return { code, stdout: stdout.chunks.join(''), stderr: stderr.chunks.join('') };
 }
 
@@ -116,7 +125,7 @@ describe('identity and freezing (§10.2 item 1)', () => {
       (COMMAND_TABLE as unknown as Record<string, unknown>)['tables'] = undefined;
     }).toThrow(TypeError);
     expect(() => {
-      (COMMAND_TABLE.tables as unknown as Record<string, unknown>)['budget'] = undefined;
+      (COMMAND_TABLE['tables'] as unknown as Record<string, unknown>)['budget'] = undefined;
     }).toThrow(TypeError);
   });
 
@@ -130,15 +139,28 @@ describe('identity and freezing (§10.2 item 1)', () => {
 
 describe('a copied entry cannot swap the pipeline', () => {
   it('keeps the original execute closure and offers no `pipeline` option', async () => {
-    const copy = { ...COMMAND_TABLE.tables };
-    expect(copy.execute).toBe(COMMAND_TABLE.tables.execute);
-    // The option shape has no `pipeline` member: the type is `CommandExecutionOptions`.
+    const copy = { ...COMMAND_TABLE['tables'] };
+    expect(copy.execute).toBe(COMMAND_TABLE['tables'].execute);
+    // The options type has no `pipeline` member, so the entry's own pipeline is the only one.
     expect('pipeline' in copy.execute).toBe(false);
 
     const file = stage('sem-07');
     try {
-      const fromTable = await runEntry(COMMAND_TABLE.tables, file.path);
-      const fromCopy = await runEntry(copy, file.path);
+      const build = ({
+        stdout,
+        stderr,
+      }: {
+        readonly stdout: OutputStream;
+        readonly stderr: OutputStream;
+      }): { path: string; format: 'json'; stdout: OutputStream; stderr: OutputStream } => ({
+        path: file.path,
+        format: 'json',
+        stdout,
+        stderr,
+      });
+
+      const fromTable = await runEntry(COMMAND_TABLE['tables'], build);
+      const fromCopy = await runEntry(copy, build);
       expect(fromCopy.code).toBe(fromTable.code);
       expect(fromCopy.stdout).toBe(fromTable.stdout);
       expect(fromCopy.stderr).toBe(fromTable.stderr);
@@ -149,27 +171,12 @@ describe('a copied entry cannot swap the pipeline', () => {
 });
 
 describe('a probe budget is the entry’s own configuration', () => {
-  /** A probe entry: the real `tables` runner on the probe budget's pipeline. */
-  const probe = (budget: ResourceBudget): ReturnType<typeof entry> =>
-    entry(
-      'tables',
-      ((pipeline, options) =>
-        runTablesCommand({
-          path: options.path,
-          format: options.format,
-          stdout: options.stdout,
-          stderr: options.stderr,
-          pipeline,
-          ...(options.onPhaseACode === undefined ? {} : { onPhaseACode: options.onPhaseACode }),
-        })) satisfies CommandRun,
-      budget,
-    );
-
-  it('is frozen and exposes the same budget object it was built with', () => {
+  it('is frozen and works from its own frozen budget', () => {
     const built = probe(PROFILES_OVER_SEM07);
     expect(Object.isFrozen(built)).toBe(true);
-    expect(built.budget).toBe(PROFILES_OVER_SEM07);
     expect(built.name).toBe('tables');
+    expect(Object.isFrozen(built.budget)).toBe(true);
+    expect(built.budget).toEqual(PROFILES_OVER_SEM07);
   });
 
   it('refuses below its ceiling and admits at it, through `execute`', async () => {
@@ -178,12 +185,25 @@ describe('a probe budget is the entry’s own configuration', () => {
 
     const file = stage('sem-07');
     try {
-      const refusedRun = await runEntry(refused, file.path);
+      const build = ({
+        stdout,
+        stderr,
+      }: {
+        readonly stdout: OutputStream;
+        readonly stderr: OutputStream;
+      }): { path: string; format: 'json'; stdout: OutputStream; stderr: OutputStream } => ({
+        path: file.path,
+        format: 'json',
+        stdout,
+        stderr,
+      });
+
+      const refusedRun = await runEntry(refused, build);
       expect(refusedRun.code).toBe(1);
       expect(refusedRun.stderr).toContain('E_LIMIT_BUDGET');
       expect(refusedRun.stdout).toContain('"status":"failed"');
 
-      const admittedRun = await runEntry(admitted, file.path);
+      const admittedRun = await runEntry(admitted, build);
       expect(admittedRun.code).toBe(0);
       expect(admittedRun.stderr).toBe('');
       expect(admittedRun.stdout).not.toContain('"status":"failed"');
@@ -193,27 +213,98 @@ describe('a probe budget is the entry’s own configuration', () => {
   });
 });
 
+describe('a later mutation of the caller’s budget cannot split the entry', () => {
+  it('keeps `entry.budget` and the pipeline on the construction-time ceilings', async () => {
+    // A mutable object (not a `ResourceBudget` annotation) so the test can change it afterwards
+    // without any assertion; it is still assignable to `ResourceBudget`.
+    const source = {
+      profile: 'tables' as const,
+      composedColumnsUpperBound: SEM07_COMPOSED,
+      relationColumnCountUpperBound: PERMISSIVE,
+      entityFieldOccurrences: PERMISSIVE,
+      contentLineOccurrences: PERMISSIVE,
+    };
+    const built = probe(source);
+
+    // The entry works from a frozen copy, not from the caller's object.
+    expect(built.budget).not.toBe(source);
+    expect(Object.isFrozen(built.budget)).toBe(true);
+    expect(built.budget).toEqual(source);
+
+    // Mutate the caller's object to a ceiling that would refuse `sem-07`, after construction.
+    source.composedColumnsUpperBound = SEM07_COMPOSED - 1;
+    expect(Object.isFrozen(source)).toBe(false);
+
+    // `entry.budget` still reports the ceilings it was built with...
+    expect(built.budget.composedColumnsUpperBound).toBe(SEM07_COMPOSED);
+
+    // ...and the pipeline still admits the document: the two cannot disagree.
+    const file = stage('sem-07');
+    try {
+      const run = await runEntry(built, ({ stdout, stderr }) => ({
+        path: file.path,
+        format: 'json' as const,
+        stdout,
+        stderr,
+      }));
+      expect(run.code).toBe(0);
+      expect(run.stderr).toBe('');
+      expect(run.stdout).not.toContain('"status":"failed"');
+    } finally {
+      file.cleanup();
+    }
+  });
+});
+
 describe('columns keeps its required name', () => {
-  it('requires `name` at the options-type level and refuses a name-less dispatch', async () => {
+  it('requires `name` at the options-type level for both entry forms', () => {
     const stdout = new CollectingStream();
     const stderr = new CollectingStream();
 
-    // The runner's own options type still requires the operand; the shared dispatch shape makes it
-    // optional, which is why the factory adapter fails closed instead of inventing one.
-    const withoutName = (): Promise<WriteOutcome | 4> =>
-      // @ts-expect-error `name` is required by `ColumnsCommandOptions`
-      runColumnsCommand({ path: 'x', format: 'text', stdout, stderr });
-    void withoutName;
+    // Compile-time only: the body is never called, so nothing is read and nothing is written.
+    const typeChecks = (): void => {
+      // @ts-expect-error `COMMAND_TABLE.columns.execute` requires the `name` operand
+      void COMMAND_TABLE['columns'].execute({ path: 'x', format: 'text', stdout, stderr });
+      // @ts-expect-error `resolveCommand('columns').execute` requires the `name` operand
+      void resolveCommand('columns').execute({ path: 'x', format: 'text', stdout, stderr });
 
-    await expect(
-      COMMAND_TABLE.columns.execute({ path: 'x', format: 'text', stdout, stderr }),
-    ).rejects.toThrow('the name operand is required');
+      // Positive cases that must compile: `columns` with its name, and the two commands without.
+      void COMMAND_TABLE['columns'].execute({
+        path: 'x',
+        format: 'text',
+        stdout,
+        stderr,
+        name: 'n',
+      });
+      void resolveCommand('columns').execute({
+        path: 'x',
+        format: 'text',
+        stdout,
+        stderr,
+        name: 'n',
+      });
+      void COMMAND_TABLE['tables'].execute({ path: 'x', format: 'text', stdout, stderr });
+      void resolveCommand('tables').execute({ path: 'x', format: 'text', stdout, stderr });
+      void COMMAND_TABLE['relations'].execute({ path: 'x', format: 'text', stdout, stderr });
+      void resolveCommand('relations').execute({ path: 'x', format: 'text', stdout, stderr });
+
+      // The runner's own options type keeps the same requirement.
+      // @ts-expect-error `name` is required by `ColumnsCommandOptions`
+      void runColumnsCommand({ path: 'x', format: 'text', stdout, stderr });
+    };
+    void typeChecks;
   });
 
   it('answers a selection that is not exactly one object with exit 4 and no stdout', async () => {
     const file = stage('sem-07');
     try {
-      const run = await runEntry(COMMAND_TABLE.columns, file.path, 'no such object');
+      const run = await runEntry(COMMAND_TABLE['columns'], ({ stdout, stderr }) => ({
+        path: file.path,
+        name: 'no such object',
+        format: 'json' as const,
+        stdout,
+        stderr,
+      }));
       expect(run.code).toBe(4);
       expect(run.stdout).toBe('');
       expect(run.stderr).toContain('a5er: error: no object is named');
