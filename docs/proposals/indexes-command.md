@@ -2,7 +2,7 @@
 
 ## 1. Status and baseline
 
-> **Status: draft design proposal. Not implemented. No syntax, output shape, exit code or budget is approved.**
+> **Status: design approved (independent review PASS at r8, `b9042ee`; decisions D-1…D-11 approved by the user on 2026-12-02, §13). Not implemented. No budget value is approved.**
 > `a5er indexes` does not exist in any released version: today it exits `2` with
 > `unknown command "indexes"`. Nothing here is shipped behaviour. This document changes no code, test,
 > fixture, golden, contract, help text, README, Agent Skill or version. Design acceptance,
@@ -15,7 +15,7 @@
 | Package | `@j1nn0/a5er-cli` `0.2.0` |
 | Contract | `CONTRACT_VERSION` `0.1.0`, and it stays `0.1.0` (§8.6) |
 | Shipped commands | `inspect`, `validate`, `tables`, `columns`, `relations` |
-| Revision | r8: focused corrections after the r7 review of PR #58 (the static dispatch check now pins the runtime import set by specifier and name; the TypeScript 7 Compiler-API remark corrected). Earlier revisions corrected earlier findings. **Pending independent re-review; not accepted.** |
+| Revision | r9 (approval record) over r8: focused corrections after the r7 review of PR #58 (the static dispatch check now pins the runtime import set by specifier and name; the TypeScript 7 Compiler-API remark corrected). Earlier revisions corrected earlier findings. Independent design review: **PASS** at r8. D-series approved 2026-12-02 (§13); recorded in r9 without changing the reviewed specification. |
 | Tracks | [issue #27](https://github.com/j1nn0/a5er-cli/issues/27) (F-4, still open) for the resource section (§10) |
 | Scope | A read-only projection of already-decoded index records: interface, semantics, text and JSON output, diagnostics, exit codes, resource controls, test plan, work units |
 | Out of scope | Implementation, new fixtures, goldens, README/help/Skill edits, ceiling values, calibration runs, column-name resolution, primary-key or constraint inference, the Agent Skill follow-ups listed in §13.3 |
@@ -29,7 +29,7 @@ proposal would authorise. Every claim carries one of these labels:
 | **[DOC]** | Stated by the format documents the project vendors in `docs/format-coverage.md` / `docs/architecture.md` (the upstream A5:SQL Mk-2 specification, as recorded there). |
 | **[OBS]** | Observed from committed synthetic fixtures or the vendor `[aux v2.20]` material, as recorded in those documents. |
 | **[PROPOSED]** | New behaviour this document recommends. |
-| **[OPEN]** | Unresolved; listed in §13.1 for a decision. |
+| **[OPEN]** | Unresolved. As of 2026-12-02 no `[OPEN]` item remains: every former `[OPEN → D-n]` tag was decided in §13.1 and is now written `[DECIDED D-n]`. |
 | **[DERIVED]** | Follows by arithmetic on the code's own rules; no run is claimed. |
 
 Where `docs/proposals/human-cli.md`, `docs/architecture.md` or `docs/test-strategy.md` still carry
@@ -167,7 +167,7 @@ this diagram define?" and "what are `users`' indexes?") while adding exactly one
 writer. A leaves a large diagram unreadable for an agent; C cannot answer the first question; D and E
 add the first new value-taking option for no capability B lacks.
 
-**Cost of B [OPEN → D-1]:** the optional operand makes `indexes` the only command with a variable
+**Cost of B [DECIDED D-1: B is approved]:** the optional operand makes `indexes` the only command with a variable
 operand count, so its misuse messages differ in wording from `columns`; and if the project prefers to
 ship the smallest possible first increment, A is a strict subset of B (adding the operand later is
 additive). §13 asks the approver to choose.
@@ -316,7 +316,7 @@ and where to look; it is wording only and adds no data.
 
 ### 6.6 What is explicitly not decided or not done
 
-- **Column resolution [OPEN → D-8].** Whether an index names a column the entity declares is not
+- **Column resolution [DECIDED D-8: not in this design].** Whether an index names a column the entity declares is not
   checked (`tests/schema-indexinfo.test.ts:181-189` pins "no `V_*` here"). The proposal keeps that:
   names are shown as written. A future `resolved` flag would need a resolver, a diagnostic decision
   and fixtures; it is not part of this design.
@@ -410,7 +410,7 @@ emitted in slices.
 - Entities: file order (`classification.sections`). Records of one entity: ascending `span.startLine`,
   i.e. the file's own interleaving of `IndexInfo`, `Index` and `IndexOption` lines, so an `IndexOption`
   appears next to the lines it follows without the tool claiming a link. Ties (impossible for distinct
-  lines) break canonical, legacy, option. **[OPEN → D-11]:** the alternative is to group by source.
+  lines) break canonical, legacy, option. **[DECIDED D-11: by line]:** the alternative, grouping by source, is not adopted.
 - Output is a pure function of the bytes of the file and the operands: no wall clock, no environment,
   no randomness, no map iteration order. `LC_ALL`/`TZ` have no effect.
 
@@ -782,7 +782,7 @@ data only.
 - Rationale: the `V_*` set is a closed enum whose every non-fatal member must be produced by a fixture
   (G-3); `docs/architecture.md` §11 deliberately defines no arity code for `IndexInfo`, and the
   decoder's own comment says inventing one "would be a new contract"
-  (`src/schema/indexinfo.ts:136-141`). Whether any such finding is wanted is **[OPEN → D-4]** and, if
+  (`src/schema/indexinfo.ts:136-141`). Whether any such finding is wanted was **[DECIDED D-4: no new diagnostics now]** and, if
   yes, is a separate additive decision with its own fixtures.
 - `degraded` status follows the pipeline unchanged (a `V_INDEX_LEGACY_ONLY` warning yields `degraded`,
   exit `0`).
@@ -924,7 +924,7 @@ wording follows `columns`; the rule itself is §5.2]**:
 
 A fatal read wins over the selection question (the failed document is emitted, exit `1`). The empty
 operand `""` selects an object that declared `PName=""` and is otherwise `none`. Whether a selected view
-should instead be an exit-`0` empty answer is **[OPEN → D-2]**; the proposal chooses exit `4` because a
+should instead be an exit-`0` empty answer was **[DECIDED D-2]**: exit `4` is approved, because a
 view cannot be asked the question.
 
 ## 10. Architecture and resource budgets
@@ -1953,7 +1953,7 @@ what the new fixtures contribute, keeping the exhaustive one-to-one comparison b
 committed bytes, goldens and `.gitignore`. It would be a **weakening** to replace a literal by `>=`, to drop
 an id list, to skip a fixture, to let `expectationFor` default, to relax a marker guard, or to edit an
 existing golden, expected diagnostic or expectation entry to make a test pass. The only relaxation in the
-whole plan is D-10a's one assertion, which is therefore a separate decision: for `S_LEGACY_KEY` it replaces
+whole plan would have been D-10a's one assertion, which was **not adopted** (§13.1): for `S_LEGACY_KEY` it replaces
 "`^Index=` and no `^IndexInfo=`" by "`^Index=` or `^IndexOption=`" (`V_INDEX_LEGACY_ONLY` keeps both
 original assertions, so "legacy only" still excludes canonical data), measured green with six fixtures.
 
@@ -2005,7 +2005,7 @@ authorisation.
 | `BudgetProfile`, `BudgetCounter`, `DEFAULT_RESOURCE_BUDGETS` | new profile `'indexes'` and one counter (§10.2); the `tables` and `envelope` profiles are **not** touched | Admission policy; the ceiling needs a recorded calibration and its own approval, and the command may not be enabled before it (§10.2 integration gate, D-5). |
 | Fixture registry, `.gitignore`, G-8/G-9 and the count, list, distribution and provenance guards of §11.3 | five (D-10b) or six (D-10a) new fixtures | Each new `.a5er` is a registry entry plus an exact-file negation; every fixed count moves by the number of new fixtures. |
 | `tests/json-provenance.test.ts` and `tests/json-source-counts.test.ts` corpus-wide literals | freeze the original 44-id corpus and add parallel assertions (recommended) or raise by derived deltas | Edits existing guard files; **D-10c** needs approval. |
-| `tests/fixtures-content.test.ts:350-353` | only if D-10a is chosen | Relaxes one existing assertion; needs explicit approval (§11.3). |
+| `tests/fixtures-content.test.ts:350-353` | **none: D-10a was not adopted** | The guard stays exactly as it is (§11.3, §13.1). |
 | `tests/budget-measure.test.ts:976-993` and `tests/budget-admission.test.ts`, `tests/pipeline-admission.test.ts` | WU-6: leaf count `29 → 30` plus an explicit leaf assertion; new, separate profile assertions; the existing profile members, values and key list untouched while dark. WU-8: key list and pinned approved record | Narrow, additive, independently justified (T-45a/b/c); never loosened. |
 
 ### 12.3 Stale statements found while writing this proposal (not fixed here; evidence only)
@@ -2049,31 +2049,35 @@ None of these is changed by this branch; correcting them is a separate documenta
 | R-14 | One author can change the approval record and the constants in the same change and pass every automated check | the process control of §10.2 item 8 (record in its own approved change, WU-8 diff must not touch it, CODEOWNERS-style protection recommended and **not** made here); numeric validation cannot reject an unapproved positive value |
 | R-13 | An existing real-pipe test failed once in a full run (cause not established) | real-pipe tests are supplementary (T-36b); failure semantics are accepted on deterministic injected tests |
 
-## 13. Open questions and decisions requiring approval
+## 13. Decisions (approved) and the authorisations that remain separate
 
-Nothing in this section is approved. A recommendation below is the author's, not the user's approval,
-and a reviewer's agreement with it is not approval either.
+**Record of approval.** The independent design review of this proposal passed (r8, HEAD `b9042ee`), and on
+2026-12-02 the user formally approved **every recommended option of D-1…D-11, including the sub-decisions
+D-1b, D-5a, D-5b, D-10a/b/c/d**, as written in the table below. A *decision* approves a design choice; it
+does **not** authorise implementing any work unit, running the calibration, choosing a ceiling value,
+merging, enabling the command or publishing — those stay separate (§13.2). No decision below changes the
+specification, the T-series, the work-unit dependencies or the fixture bytes that the review accepted.
 
 ### 13.1 Decisions
 
-| ID | Question | Recommendation (not approval) | Alternatives |
+| ID | Question | **Approved decision** | Alternatives (not adopted) |
 |---|---|---|---|
 | D-1 | Interface | **B** `indexes <file> [<entity>]` (§5) | A (whole-diagram only, add the operand later); C/D/E rejected (§4) |
 | D-1b | The selection rule itself (§5.2): inherit `columns`' limits (empty and absent `PName`, no `--`, `PName` not unescaped), or change them | inherit unchanged, state them, add `indexes` tests | add a `--` terminator, allow selecting an entity by section number, unescape `PName`: each changes the argv grammar and `columns`, so a separate proposal |
 | D-2 | A selected view or subtype | exit `4` with a specific message (§9.2) | exit `0` with an empty answer |
 | D-3 | Show option / payload text in the default text output and JSON. What is shown differs by source: a canonical `IndexInfo` option is the **decoded** value (element content, unescaped; `raw` is the quoted element); a legacy `IndexOption` or unrecognised `Index` is the **raw payload** (quotes and escapes untouched, no decoding); an absent option is a `defaulted` empty value | yes, as just described; escaped in text only; the confidentiality rules of §8.8 govern where the output may go | omit `TEXT` in text and keep it in JSON only; a `--no-options` style flag (rejected: first boolean option) |
 | D-4 | New diagnostics for flag outside `0`–`2`, short/long `IndexInfo`, duplicate names, unknown column, `IndexOption`-only entity | none now; relay existing codes; count in `summary` | additive diagnostic codes with fixtures (G-3), as a separate proposal |
-| D-5 | Admission for index columns (§10.2). **D-5a**: a new `indexes` profile (the `tables` ceilings plus `indexColumnCountUpperBound`, compared last); no default budget and no default pipeline exist until WU-8; dark-stage testing and calibration use explicit injected budgets; the dispatch takes its pipeline only from a side-effect-free command table built by one factory from the budget stored beside it, and an enable guard compares that budget with the independently approved, digest-checked record `docs/calibration/indexes-budget.json` (§10.2);  a ceiling chosen **only** after a separately authorised, recorded calibration. **D-5b**: whether the existing shared profiles should ever count index columns | D-5a as stated; **no placeholder or uncalibrated ceiling may enable the command** (a `0`/negative sentinel cannot be constructed and a positive placeholder would be a real ceiling, so none exists); D-5b: do not change `tables`/`envelope` implicitly | extend the shared `tables` profile (changes existing refusals; needs its own approval and tests) |
+| D-5 | Admission for index columns (§10.2). **D-5a**: a new `indexes` profile (the `tables` ceilings plus `indexColumnCountUpperBound`, compared last); no default budget and no default pipeline exist until WU-8; dark-stage testing and calibration use explicit injected budgets; the dispatch takes its pipeline only from a side-effect-free command table built by one factory from the budget stored beside it, and an enable guard compares that budget with the independently approved, digest-checked record `docs/calibration/indexes-budget.json` (§10.2);  a ceiling chosen **only** after a separately authorised, recorded calibration. **D-5b**: whether the existing shared profiles should ever count index columns | **Approved: D-5a as stated, and D-5b: the existing profiles are not changed.** **The ceiling value itself is NOT decided**: it stays undetermined until a separately authorised WU-7 calibration is recorded and independently approved and merged before WU-8. **No placeholder or uncalibrated ceiling may enable the command** (a `0`/negative sentinel cannot be constructed and a positive placeholder would be a real ceiling, so none exists); D-5b: do not change `tables`/`envelope` implicitly | extend the shared `tables` profile (changes existing refusals; needs its own approval and tests) |
 | D-6 | Command list in the misuse sentence and help | extend both, and update the pinned expectations of §12.2 in the same approved change (WU-8) | leave the sentence unchanged |
 | D-7 | Show roles per record and per-entity `primarySource` | yes, relayed as decoded | hide roles in text |
 | D-8 | Resolve index column names against declared columns | not in this design | a later proposal with its own diagnostic, fixtures and budget |
 | D-9 | `contractVersion` | stay `0.1.0` (additive, §8.6) | bump only if any existing envelope must change (separate approval) |
-| D-10 | Fixtures and goldens. **D-10a**: register `idx-01` too — requires relaxing exactly one assertion of `tests/fixtures-content.test.ts:350-353` (for `S_LEGACY_KEY`: `^Index=` **or** `^IndexOption=` instead of `^Index=` and no `^IndexInfo=`; `V_INDEX_LEGACY_ONLY` keeps both original assertions); six fixtures. **D-10b**: no existing guard is relaxed; five fixtures (`idx-02`…`idx-06`); mixed spelling, canonical + option-only, the empty-slot family and example C are inline. **D-10c**: how the corpus-wide provenance and source-count literals are extended (freeze the original 44-id corpus and add parallel assertions, or raise by derived deltas). **D-10d**: confirm that the registry `purpose`/`specRefs` satisfy the construct-statement rule of `test-strategy.md:184-192` as they do for the existing 39 (no comment line is proposed) | D-10b, with D-10c's freeze; D-10a only on explicit approval of the guard change | inline-only tests (weaker: no goldens) |
+| D-10 | Fixtures and goldens. **D-10a**: register `idx-01` too by relaxing exactly one assertion of `tests/fixtures-content.test.ts:350-353`; six fixtures. **D-10b**: no existing guard is relaxed; five fixtures (`idx-02`…`idx-06`); mixed spelling, canonical + option-only, the empty-slot family and example C are inline. **D-10c**: freeze the original 44-id corpus and add parallel assertions, or raise literals by derived deltas. **D-10d**: whether registry `purpose`/`specRefs` carry the construct statement of `test-strategy.md:184-192` (no comment line) | **Approved: D-10b (five fixtures, no existing guard relaxed); D-10c: freeze the original 44 fixtures (`ORIGINAL_CORPUS`) and add parallel assertions for the new ones; D-10d: the registry `purpose`/`specRefs` are the construct statement.** **D-10a is NOT adopted: no existing guard is relaxed.** | D-10a (rejected); raising the corpus literals by deltas; inline-only tests |
 | D-11 | Text order: by line (interleaved) or grouped by source | by line | grouped canonical → legacy → options |
 
-### 13.2 Separate authorisations (none is granted by this document)
+### 13.2 Separate authorisations (none is granted by the approvals above)
 
-Design acceptance · implementation of any work unit · the calibration run and the choice of a ceiling value ·
+Implementation of any work unit (each WU needs its own explicit approval) · the calibration run and the choice of a ceiling value ·
 every change to the shared surfaces of §12.2 · relaxing or restructuring any existing guard (§11.3, D-10a/c) · enabling the command
 (WU-8) · merge into `main` · version bump, tag, npm publication, GitHub Release.
 
@@ -2106,7 +2110,7 @@ WU-6; the *calibration record* from WU-7; the *registered command* only at WU-8.
 
 | Unit | Content | Depends on | Acceptance (owned facets) |
 |---|---|---|---|
-| WU-0 | Approve this design; decide D-1…D-11 (incl. D-1b, D-5a/b, D-10a/b/c/d) | — | recorded decisions; no code |
+| WU-0 | Approve this design; decide D-1…D-11 (incl. D-1b, D-5a/b, D-10a/b/c/d) | — | **Done 2026-12-02**: design review PASS and D-series approved (§13.1); no code. Implementation, calibration, ceiling and integration remain separately authorised (§13.2) |
 | WU-1 | Behaviour-neutral refactor: the side-effect-free `src/commands.ts` of §10.2 (frozen entries from one `entry(name, run, budget)` factory, `resolveCommand`, no `pipeline` option on `execute`) and `cli.ts` dispatching the view commands through `resolveCommand(name).execute(…)` at one call site (`inspect`/`validate` untouched); neutral object-selection helper (eligibility per command); `export` (only) of `jsonIndexes` + its three serialisers and of the note renderers/helpers listed in §10.1 | WU-0 | all existing suites and the 88-run byte fence unchanged; no golden edit; no emitted byte changes; the table lists exactly `tables`, `columns`, `relations` and **no** `indexes` entry; the static binding check (T-39f, including the exact runtime-import table of §10.2 rule 1) and the in-process identity/wiring tests of §10.2 item 2 |
 | WU-2 | Envelope types, the pure projection `src/view/indexes.ts`, the type-level test; `encodeJson` accepts the new envelope type; confirm `startLine == keyLine`. Evidence: existing fixtures and inline documents only | WU-1 | JSON facets, in-process: T-01, T-02, T-03, T-04a, T-05, T-06, T-07, T-08, T-09, T-10, T-11a, T-11b, T-12c, T-15, T-17, T-19a, T-19b, T-19c1, T-20b, T-22b, T-24b, T-25a, T-26, T-27b, T-27c, T-28, T-29a, T-30, T-32, T-43a, T-44, T-46; `contractVersion` `0.1.0`; `readonly schema?: never`. **Not** text, **not** `indexes`-profile behaviour, **not** the registered `idx-*` fixtures, **no** generated helper |
 | WU-3 | The registered fixtures per D-10 (`idx-02`…`idx-06`; `idx-01` under D-10a), their registry entries, `.gitignore` negations, independently derived `inspect` goldens, `cli-expectations`, `TABLE_EXPECTATIONS` and page-review entries, provenance rows, every count/list/distribution edit of §11.3 (and D-10c), and the independent `idx-05` assertion | WU-2, D-10 | T-04b, T-12a, T-12b, T-13, T-20a, T-21, T-22a, T-23, T-24b, T-30, T-32, T-42; G-8/G-9, the fixtures-content and provenance guards; the `preserving` entry of `idx-05` |
