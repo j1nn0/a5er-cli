@@ -2,7 +2,7 @@
 
 ## 1. Status and baseline
 
-> **Status: independent design review PASS (r8, `b9042ee`); decisions D-1…D-11 approved by the user on 2026-12-02 (§13). Formal acceptance of the design as a whole is a separate decision and has not been given. Not implemented. No budget value is approved.**
+> **Status: design formally accepted by the user on 2026-12-02 (independent design review PASS at r8, `b9042ee`; decisions D-1…D-11 approved; WU-0 complete; §13). Not implemented. No budget value is approved. Implementation, calibration, integration and publication remain separately authorised.**
 > `a5er indexes` does not exist in any released version: today it exits `2` with
 > `unknown command "indexes"`. Nothing here is shipped behaviour. This document changes no code, test,
 > fixture, golden, contract, help text, README, Agent Skill or version. Design acceptance,
@@ -15,7 +15,7 @@
 | Package | `@j1nn0/a5er-cli` `0.2.0` |
 | Contract | `CONTRACT_VERSION` `0.1.0`, and it stays `0.1.0` (§8.6) |
 | Shipped commands | `inspect`, `validate`, `tables`, `columns`, `relations` |
-| Revision | r9 (approval record) over r8: focused corrections after the r7 review of PR #58 (the static dispatch check now pins the runtime import set by specifier and name; the TypeScript 7 Compiler-API remark corrected). Earlier revisions corrected earlier findings. Independent design review: **PASS** at r8. D-series approved 2026-12-02 (§13); recorded in r9 without changing the reviewed specification; formal acceptance of the design as a whole is pending a separate decision. |
+| Revision | r10 (acceptance record) over r9 (approval record) over r8: focused corrections after the r7 review of PR #58 (the static dispatch check now pins the runtime import set by specifier and name; the TypeScript 7 Compiler-API remark corrected). Earlier revisions corrected earlier findings. Independent design review: **PASS** at r8. D-series approved 2026-12-02 (§13); recorded in r9 without changing the reviewed specification; the design as a whole was formally accepted by the user on 2026-12-02 (recorded in r10 without changing the specification). |
 | Tracks | [issue #27](https://github.com/j1nn0/a5er-cli/issues/27) (F-4, still open) for the resource section (§10) |
 | Scope | A read-only projection of already-decoded index records: interface, semantics, text and JSON output, diagnostics, exit codes, resource controls, test plan, work units |
 | Out of scope | Implementation, new fixtures, goldens, README/help/Skill edits, ceiling values, calibration runs, column-name resolution, primary-key or constraint inference, the Agent Skill follow-ups listed in §13.3 |
@@ -2056,7 +2056,7 @@ None of these is changed by this branch; correcting them is a separate documenta
 D-1b, D-5a, D-5b, D-10a/b/c/d**, as written in the table below. A *decision* approves a design choice; it
 does **not** authorise implementing any work unit, running the calibration, choosing a ceiling value,
 merging, enabling the command or publishing — those stay separate (§13.2). No decision below changes the
-specification, the T-series, the work-unit dependencies or the fixture bytes that the review accepted. Nor do they amount to formal acceptance of the design as a whole, which remains a separate decision (§13.2).
+specification, the T-series, the work-unit dependencies or the fixture bytes that the review accepted. On 2026-12-02 the user **also formally accepted the design as a whole** (HEAD `8e4606c`), a decision separate from the D-series approvals; it makes WU-0 complete and authorises nothing in §13.2.
 
 ### 13.1 Decisions
 
@@ -2077,7 +2077,7 @@ specification, the T-series, the work-unit dependencies or the fixture bytes tha
 
 ### 13.2 Separate authorisations (none is granted by the approvals above)
 
-**Formal acceptance of this design as a whole** (the decision that the design is accepted for implementation planning; the D-series approvals above and the review PASS do not give it) · implementation of any work unit (each WU needs its own explicit approval) · the calibration run and the choice of a ceiling value ·
+*(Formal acceptance of the design as a whole was given on 2026-12-02 and is no longer outstanding; it grants none of the following.)* Implementation of any work unit (each WU needs its own explicit approval) · the calibration run and the choice of a ceiling value ·
 every change to the shared surfaces of §12.2 · relaxing or restructuring any existing guard (§11.3, D-10a/c) · enabling the command
 (WU-8) · merge into `main` · version bump, tag, npm publication, GitHub Release.
 
@@ -2110,7 +2110,7 @@ WU-6; the *calibration record* from WU-7; the *registered command* only at WU-8.
 
 | Unit | Content | Depends on | Acceptance (owned facets) |
 |---|---|---|---|
-| WU-0 | Approve this design; decide D-1…D-11 (incl. D-1b, D-5a/b, D-10a/b/c/d) | — | **Partly done.** *Done 2026-12-02:* independent design review PASS and the D-series decisions approved (§13.1). *Not done:* formal acceptance of the design as a whole (§13.2). No code. Implementation, calibration, ceiling and integration remain separately authorised (§13.2) |
+| WU-0 | Approve this design; decide D-1…D-11 (incl. D-1b, D-5a/b, D-10a/b/c/d) | — | **Done 2026-12-02**: independent design review PASS, D-series approved (§13.1) and the design as a whole formally accepted by the user; no code. Implementation, calibration, ceiling and integration remain separately authorised (§13.2) |
 | WU-1 | Behaviour-neutral refactor: the side-effect-free `src/commands.ts` of §10.2 (frozen entries from one `entry(name, run, budget)` factory, `resolveCommand`, no `pipeline` option on `execute`) and `cli.ts` dispatching the view commands through `resolveCommand(name).execute(…)` at one call site (`inspect`/`validate` untouched); neutral object-selection helper (eligibility per command); `export` (only) of `jsonIndexes` + its three serialisers and of the note renderers/helpers listed in §10.1 | WU-0 | all existing suites and the 88-run byte fence unchanged; no golden edit; no emitted byte changes; the table lists exactly `tables`, `columns`, `relations` and **no** `indexes` entry; the static binding check (T-39f, including the exact runtime-import table of §10.2 rule 1) and the in-process identity/wiring tests of §10.2 item 2 |
 | WU-2 | Envelope types, the pure projection `src/view/indexes.ts`, the type-level test; `encodeJson` accepts the new envelope type; confirm `startLine == keyLine`. Evidence: existing fixtures and inline documents only | WU-1 | JSON facets, in-process: T-01, T-02, T-03, T-04a, T-05, T-06, T-07, T-08, T-09, T-10, T-11a, T-11b, T-12c, T-15, T-17, T-19a, T-19b, T-19c1, T-20b, T-22b, T-24b, T-25a, T-26, T-27b, T-27c, T-28, T-29a, T-30, T-32, T-43a, T-44, T-46; `contractVersion` `0.1.0`; `readonly schema?: never`. **Not** text, **not** `indexes`-profile behaviour, **not** the registered `idx-*` fixtures, **no** generated helper |
 | WU-3 | The registered fixtures per D-10 (`idx-02`…`idx-06`; `idx-01` under D-10a), their registry entries, `.gitignore` negations, independently derived `inspect` goldens, `cli-expectations`, `TABLE_EXPECTATIONS` and page-review entries, provenance rows, every count/list/distribution edit of §11.3 (and D-10c), and the independent `idx-05` assertion | WU-2, D-10 | T-04b, T-12a, T-12b, T-13, T-20a, T-21, T-22a, T-23, T-24b, T-30, T-32, T-42; G-8/G-9, the fixtures-content and provenance guards; the `preserving` entry of `idx-05` |
