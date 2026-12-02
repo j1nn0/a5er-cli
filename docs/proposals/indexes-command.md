@@ -15,7 +15,7 @@
 | Package | `@j1nn0/a5er-cli` `0.2.0` |
 | Contract | `CONTRACT_VERSION` `0.1.0`, and it stays `0.1.0` (§8.6) |
 | Shipped commands | `inspect`, `validate`, `tables`, `columns`, `relations` |
-| Revision | r5: corrections after the r4 review of PR #58 (one rule for the WU-7 approval record and WU-8, `K`/`K + 1` boundary conditions, writer combined-failure cases, test inputs and owners, exact fixture bytes, the T-44 oracle, P2). Earlier revisions corrected earlier findings. **Pending independent re-review; not accepted.** |
+| Revision | r6: minimal corrections after the r5 review of PR #58 (dispatch entry identity, stderr factory failure with a stdout write failure, T-39a observation `1`, `idx-02` roles, T-44 paths, multiple diagnostics in a failed read, three P2). Earlier revisions corrected earlier findings. **Pending independent re-review; not accepted.** |
 | Tracks | [issue #27](https://github.com/j1nn0/a5er-cli/issues/27) (F-4, still open) for the resource section (§10) |
 | Scope | A read-only projection of already-decoded index records: interface, semantics, text and JSON output, diagnostics, exit codes, resource controls, test plan, work units |
 | Out of scope | Implementation, new fixtures, goldens, README/help/Skill edits, ceiling values, calibration runs, column-name resolution, primary-key or constraint inference, the Agent Skill follow-ups listed in §13.3 |
@@ -91,7 +91,7 @@ All of it is **[SHIPPED]**; citations are `file:line` at the baseline.
 | Legacy record | `shape: 'observed' \| 'unrecognised'`, nullable `name`/`uniqueness`, `columns`, always-present `payload`, `raw`, `span`. `observed` means the payload has a first `=` at index ≥ 1 (a non-empty name before it); everything after it is read as `<flag>,<col>,<col>…`. The flag is **not** part of the shape test: `Index=ix=7,a,b` and `Index=ix=,a` are `observed` with `uniqueness: null` and their columns kept, and `Index=ix=0` is `observed` with no columns. `unrecognised` is only the case with no `=` or an empty name (`Index=ix`, `Index==0,a`); then only `payload` is claimed. There is no `uniquenessToken`: an out-of-range legacy flag survives only inside `payload`/`raw`. The legacy `payload` is the raw value text, quotes and escapes untouched (`Index="lx=0,c1"` is `observed` with the name `"lx` and the column `c1"`: the legacy decoder never unquotes). | `src/schema/indexinfo.ts:64-78`, `:171-196` |
 | `IndexOption` | `shape: 'undocumented'`, `payload` (raw value text, quotes included), `raw`, `span`; nothing is decoded and no link to an `Index` record is inferred. | `src/schema/indexinfo.ts:81-91`, `:199-206` |
 | Missing / malformed elements | Decoders are **total**: there is no failure arm. An absent element 4 is an empty `defaulted` value (an absent element 1 cannot occur in a real file: the `defaulted` fallback for the name is defensive and unreachable) (JSON publishes `origin: "defaulted"`, `raw: ""`, `span: null`; a written `""` is `declared` with `raw: "\"\""`), an absent flag or one that is not `0`, `1` or `2` is `uniqueness: null`, an absent or empty column list is `[]`; fewer than four elements raises no diagnostic (`elementsSeen < 4` is the only evidence); elements beyond four are kept only in `raw` (`elementsSeen > 4`). A trailing empty slot (`"ix",1,"a",`) is `declared` with `raw: ''`, **not** `defaulted`, because `decodeIndexInfo` ignores `trailingElementsOmitted` (unlike `src/schema/field.ts:220-233`). | `src/schema/indexinfo.ts:136-162` |
-| Profiles and roles | Both spellings are decoded under **every** profile. `FORMAT:21` → `primarySource: 'canonical'`, canonical `role: 'primary'`, legacy `role: 'compatibility'`; `FORMAT:19`, `20`, absent, `99` → `primarySource: 'legacy'` with the roles swapped. `primarySource` is the *profile's* preference, not a statement about the file. The absent/`99`/future row is this project's assumption, not specification. | `src/schema/profiles.ts:52-86`, `src/schema/indexinfo.ts:94-107`, `:215-230`; `tests/json-contract.test.ts:2055-2096` |
+| Profiles and roles | Both spellings are decoded under **every** profile. `FORMAT:21` → `primarySource: 'canonical'`, canonical `role: 'primary'`, and `Index` **and** `IndexOption` both `role: 'compatibility'` (one shared legacy role); `FORMAT:19`, `20`, absent, `99` → `primarySource: 'legacy'` with the roles swapped. `primarySource` is the *profile's* preference, not a statement about the file. The absent/`99`/future row is this project's assumption, not specification. | `src/schema/profiles.ts:52-86`, `src/schema/indexinfo.ts:94-107`, `:215-230`; `tests/json-contract.test.ts:2055-2096` |
 | Carrier | Only `[Entity]` registers the three keys (`ENTITY_KEYS`); `[View]` and `[Subtype]` do not, so an index key there is `S_UNKNOWN_KEY` plus a preserved `unknown-key` entry in `unsupported`, and the section's `indexes` is empty. | `src/schema/registry.ts:137-160`, `:193-229`, `:300-304` |
 | Diagnostics | `S_LEGACY_KEY` (info, **one per `Index`/`IndexOption` key line**). `V_INDEX_LEGACY_ONLY` (warning, **one per object** that has at least one legacy `Index` record and **no** canonical `IndexInfo`; span = first legacy `Index` line; the rule is deliberately profile-free and never consults `legacyOptions`, so an `IndexOption` alone, or canonical + `IndexOption`, does **not** trigger it even though its message says "the only index data"). `S_DUPLICATE_KEY` (warning) fires on a second `Index` line in one section because `Index` is not a repeatable key; the decoder still keeps **every** `Index` record. `S_COMPLEX_UNTERMINATED_QUOTE` (warning, one per value) can reach a broken `IndexInfo`. `S_UNKNOWN_KEY` (one per key line) covers index keys in `[View]`/`[Subtype]`. No index arity, flag, duplicate-name or column-existence diagnostic exists, and the `V_*` set is a closed enum. | `src/diagnostics/diagnostic.ts:283-286`, `:313-316`; `src/semantic/indexes.ts:48-76` (trigger at `:57-63`); `src/semantic/partial.ts:217-229`; `src/schema/registry.ts:640-647`, `:669-677` |
 | Coexistence | When canonical and legacy records coexist on one object nothing is compared, reconciled or reported; both lists stay whole. The only coexistence effect is the *absence* of `V_INDEX_LEGACY_ONLY`; `S_LEGACY_KEY` still fires per legacy line. | `src/semantic/indexes.ts:59-60`; `tests/semantic-indexes.test.ts:74-81`; `tests/schema-profiles.test.ts:23-35` |
@@ -271,8 +271,8 @@ even when the key is repeated (`S_DUPLICATE_KEY` is a warning about the repeat, 
   one record of the legacy spelling (`Index` or `IndexOption`)**. It is a statement about the file's
   spellings, not about equivalence, and it is not a diagnostic.
 
-**The five coexistence cases, separately** (all [SHIPPED], measured on synthetic documents under
-`FORMAT:21`; the diagnostics are relayed, never produced, by this command):
+**The five coexistence cases, separately** (the first four columns are [SHIPPED], measured on synthetic documents under
+`FORMAT:21`, and the diagnostics are relayed, never produced, by this command; the last column, `withBothSources`, is a **[PROPOSED]** summary value of the new command and is not shipped):
 
 | # | Entity holds | `S_LEGACY_KEY` | `V_INDEX_LEGACY_ONLY` | document status (from these alone) | `withBothSources` |
 |---|---|---|---|---|---|
@@ -292,10 +292,10 @@ A repeated `Index` line adds `S_DUPLICATE_KEY` (warning), which can degrade the 
 
 ### 6.4 FORMAT 19 versus FORMAT 21 [SHIPPED, relayed]
 
-| Declaration | `primarySource` | canonical role | legacy role | Fixture evidence |
+| Declaration | `primarySource` | canonical role | legacy role (**both** `Index` and `IndexOption`) | Fixture evidence |
 |---|---|---|---|---|
 | `FORMAT:21` | `canonical` | `primary` | `compatibility` | `fmt-01`, `val-02`, `txt-01` (canonical); `sem-04` (legacy only, `V_INDEX_LEGACY_ONLY`) |
-| `FORMAT:19` | `legacy` | `compatibility` | `primary` | `fmt-02` (legacy only, `V_INDEX_LEGACY_ONLY`) |
+| `FORMAT:19` | `legacy` | `compatibility` | `primary` | `fmt-02` (legacy only, `V_INDEX_LEGACY_ONLY`); `idx-02` (`Index` and `IndexOption`, every record `primary`) |
 | `FORMAT:20`, absent, `99` | `legacy` (`20`: the "treat as `< 21`" policy of the version map, K2; absent and future values: this project's assumption, not specification) | `compatibility` | `primary` | `fmt-03` (absent), `fmt-05` (`99`); `fmt-04` (`20`) has **no record**, so it evidences only the per-entity `primarySource: "legacy"`, never a record `role` |
 
 The command prints roles; it does not explain them beyond the legend lines of §7.5.
@@ -680,8 +680,7 @@ Arithmetic that a test can re-derive from the fixture text alone (T-32):
   exactly when the pipeline returns its **failed arm** — an `IntegrationInput` that carries only `load` with `load.ok === false`, and no scan, classification or semantics (`src/pipeline.ts:69-86,108-111`). That arm is reached **either** by a load-stage fault (`io`, `decode`), **or** by the admission refusal `E_LIMIT_BUDGET`, which happens **after the document was decoded**: the pre-scan refusal (`entityFieldOccurrences`, `contentLineOccurrences`) after decoding and shape measurement and **before** scanning, the post-scan refusal (`composedColumnsUpperBound`, `relationColumnCountUpperBound`, `indexColumnCountUpperBound`) after scanning and before classification (`refusedLoad`, `src/pipeline.ts:118,125`); "not decoded" is therefore wrong for that code. The fatal set is the thirteen
   `E_*` members of `SourceStageCode`, including the admission refusal `E_LIMIT_BUDGET` (listed in §9.2;
   `src/diagnostics/diagnostic.ts:82-98`, `:181-233`; raise sites `src/io/read.ts`, `src/decode/*`,
-  `src/pipeline.ts:69-86`); its three `D_*` members are non-fatal. Then `status: "failed"`, `result: null`, one fatal diagnostic, exit `1`,
-  document still emitted (as `tables`). A selection failure writes
+  `src/pipeline.ts:69-86`); its three `D_*` members are non-fatal. Then `status: "failed"`, `result: null`, exit `1`, document still emitted (as `tables`). **A failed read carries one or more diagnostics**: a primary load failure may be followed by a close failure (`src/io/read.ts:185-195`; `tests/io.test.ts:458-486` pins `E_EMPTY_INPUT, E_IO` and `E_TRUNCATED_INPUT, E_IO`), and the command **relays all of them in their existing order**, without merging, de-duplicating or adding a code. Only the admission refusal produces exactly one `E_LIMIT_BUDGET`. A selection failure writes
   **nothing** to stdout in either format and exits `4` (§9.2); a fatal read wins over the selection
   question.
 
@@ -829,8 +828,8 @@ complete`. Constants: `src/io/stdout.ts:91-96`.
 unless the state is still `'writing'` (`:203-207`); the error classifiers re-check it (`:221-239`). So
 **the first stdout event wins and no later stdout event can replace it**. The pull loop runs only while the
 state is `'writing'` and every terminal transition breaks it (`:313,320,330,340`), so after a stdout write
-failure `next()` is never called again (a later generation failure cannot occur), and after a generation
-failure no further write is attempted (a later write error cannot occur). A rule of the form "a write
+failure `next()` is never called again (a later generation failure is never raised), and after a generation
+failure no further write is attempted. A **write callback issued before the failure can still arrive later**; it reaches `classify`, which returns at once because the state is no longer `'writing'`, so **the callback is delivered but is not reflected in the settled terminal state**. A rule of the form "a write
 error anywhere means `74`" is therefore **wrong**; the exit code follows the first terminal state
 (`:411-415`).
 
@@ -886,10 +885,13 @@ accepts every write; `sync-throw` is a stream whose `write()` throws synchronous
 | 5c | stdout completes; stderr source yields `D` then throws (short); the single stderr write fails | `accepted` | 0 bytes; `DIAG` suppressed | **`70`** (observed before the write; the transport failure does not retract it) | **no** — add |
 | 5d | stdout completes; stderr source yields `D` then throws; stderr `ok` | `accepted` | `D`, `DIAG` | `70` | `:694-743` |
 | 6 | stdout `write-failed`; stderr source yields `D` then throws; the stderr stream's first write throws | `write-failed` | nothing delivered; no outcome line, no `DIAG` | **`74`** (stdout outranks) | **no** — add |
-| 7 | the line-source **factory** throws (observed at once, `:378-383`), then `ok` | any | `DIAG` only | `70` | `:694-710` |
+| 7a | the line-source **factory** throws (observed at once, `:378-383`); stdout completed (`accepted`) | `accepted` | `DIAG` | **`70`** | `:694-710` |
+| 7b | the line-source factory throws; stdout **write-failed** (`ENOSPC`) | `write-failed` | `WR(ENOSPC)`, then `DIAG` (no `D`: nothing was pulled) | **`74`** | **no** — add; probed |
+| 7c | the line-source factory throws; stdout **early close** | `early-close` | `EC`, then `DIAG` | **`74`** | **no** — add; probed |
+| 7d | as 7b, but the stderr stream's first write throws (transport stops while `WR` is being written) | `write-failed` | nothing delivered (`DIAG` suppressed by `stderrStopped`) | **`74`** | **no** — add; probed |
 | 8 | stderr already `destroyed`/`errored` before the first write (checked inside `writeStderr`, `:357-360`); the source is **still pulled** | any | nothing delivered | the stdout outcome's code (`74`/`70`/read), **or `70` when a short source throws** (observed before the first write attempt) | `:623-645`; the throwing variant is probed, not pinned |
 
-Rows 3, 5a, 5b, 5c and 6 were reproduced by a probe of `dist/io/stdout.js` with a fake stream that records
+Rows 3, 5a, 5b, 5c, 6, 7b, 7c and 7d were reproduced by a probe of `dist/io/stdout.js` with a fake stream that records
 write attempts; they are **not** pinned by an existing test and the proposal adds them (T-38d, T-38g).
 Rows 1 and 2 follow from `transition` returning at once unless the state is `'writing'` (`:203-207`).
 
@@ -1155,30 +1157,47 @@ unapproved value is indistinguishable from an approved one by numeric validation
 
 *Design.*
 
-1. **A side-effect-free dispatch table (WU-1, behaviour-neutral).** A new module `src/commands.ts` —
-   no argv parsing, no `process` access, no I/O; importing it only runs `createPipeline`, which performs
-   no I/O (`src/pipeline.ts:108-129`) — exports `COMMAND_TABLE`, a frozen record whose entry for every
-   view command is built by **one factory**, `entry(run, budget)`, returning `{ run, budget, pipeline:
-   createPipeline(budget) }`. The `pipeline` of an entry is therefore always the one built from the
-   `budget` stored beside it, and `cli.ts` is changed to take **both** the command list and the pipeline
-   from the table and to dispatch the three view commands through **one generic call site**
-   (`entry.run({ …, pipeline: entry.pipeline })`); `inspect`/`validate` take their pipeline from the table
-   as well. `cli.ts` keeps its import-time `main()` behaviour, so it stays untestable in-process; the
-   table is the part a test can import. The refactor must leave every existing byte unchanged and is
-   proved by the existing suites and the 88-run fence.
-2. **What "dispatch uses only the verified pipeline" means, and how it is checked.** (a) *Type level*:
-   `run*Command` receives `pipeline` explicitly from the table; the `?? defaultPipeline` fallback stays for
-   in-process callers of the three existing commands, and **does not exist for `indexes`**, whose
-   `pipeline` option is required, so no code path can reach a default. (b) *Static guard test* (the
-   repository already has source-grep guards, `docs/test-strategy.md` G-4/G-5 and the
-   `readFileSync('tests/fixtures` guard): `src/cli.ts` contains exactly one view-command call site, passes
-   `entry.pipeline`, and contains no `createPipeline(` and no `DEFAULT_RESOURCE_BUDGETS` reference. (c)
-   *Behavioural proof of the real wiring* (WU-8, the only check that observes the shipped dispatch): a
-   spawned CLI run at the approved ceiling `K` and at `K + 1`, under the conditions of item 10 (the same
-   method as `pipeline-admission.test.ts:1108-1150`). (a) and (b) catch a wiring change; (c) proves the
-   budget actually in force. None of them is a monitoring mechanism or runs at runtime.
+1. **A side-effect-free command table whose frozen entries are the only thing dispatch can call (WU-1,
+   behaviour-neutral).** A new module `src/commands.ts` — no argv parsing, no `process` access, no I/O;
+   importing it only runs `createPipeline`, which performs no I/O (`src/pipeline.ts:108-129`) — builds each
+   view-command entry with **one factory**, `entry(name, run, budget)`, which creates
+   `pipeline = createPipeline(budget)` and returns a **frozen** object `{ name, budget, pipeline, execute }`
+   where `execute(options)` is a closure over **that** `run` and **that** `pipeline` and its option type is
+   `Omit<…Options, 'pipeline'>`. `COMMAND_TABLE` is a frozen record of those entries and
+   `resolveCommand(name)` is a pure function returning **the table's own entry object** (never a copy).
+   `cli.ts` dispatches the three view commands at **one** call site,
+   `await resolveCommand(name).execute({ path, format, stdout, stderr, onPhaseACode, … })`. Because
+   `execute` takes no `pipeline`, the CLI **cannot** supply or replace one; a copied or rebuilt entry still
+   executes with the original closure; and the only way to run a command with a different pipeline is to
+   import a `run*Command` directly, which the static check of item 2 forbids in `cli.ts`. `inspect` and
+   `validate` stay exactly as today (their `inputFor` pipeline, `src/cli.ts:319`), so their bytes are
+   untouched. `cli.ts` keeps its import-time `main()`, so it remains untestable in-process; `commands.ts`
+   is the part a test can import. The refactor leaves every existing byte unchanged and is proved by the
+   existing suites and the 88-run fence; it does not depend on any later unit.
+2. **What is guaranteed, by which check, and what is not.**
+   - *Type level* (compiler): `execute` has no `pipeline` option; `runIndexesCommand`'s own `pipeline`
+     option is **required** and has no default, so no code path reaches a default for `indexes`; the
+     `?? defaultPipeline` fallback of the three existing commands is unchanged for their in-process callers.
+   - *Static check* (a source-grep guard of the kind the repository already has, `docs/test-strategy.md`
+     G-4/G-5): `src/cli.ts` (i) contains exactly one `.execute(` call and it is applied to the result of
+     `resolveCommand(`; (ii) does **not** import any `*-command` module, `createPipeline` for a view
+     command, or `COMMAND_TABLE`; (iii) does not reference `DEFAULT_RESOURCE_BUDGETS.indexes` or spread or
+     reconstruct an entry. This ties the **call site** to `resolveCommand`. It cannot prove which command
+     name the CLI passes; that is covered by the argv tests.
+   - *In-process identity and wiring tests* (import `commands.ts`, no spawn): `resolveCommand(n) ===
+     COMMAND_TABLE[n]` for every entry; the table and every entry are frozen (assignments throw); an entry
+     built by the factory from a probe budget **refuses and admits according to that budget** when its
+     `execute` runs on a document with an injected `ControlledWritable` (so `entry.budget` and
+     `entry.pipeline` are demonstrably the same configuration); the real `COMMAND_TABLE.indexes.budget` is
+     the object the enable guard compares (item 6). These are what T-39c's registered state checks.
+   - *Spawned boundary* (WU-8, the only check that runs the **built** CLI): a run at the approved ceiling
+     `K` and at `K + 1`, under item 10 (same method as `pipeline-admission.test.ts:1108-1150`). It proves
+     **only** the boundary of the one counter it observes through the built binary. It does **not** prove
+     the other ceilings, the other commands' wiring or the completeness of dispatch; the first is covered
+     by the existing `tables`/`envelope` pins, the second by the existing byte fence, the third by (static)
+     and (in-process) above. None of these checks is a runtime monitor.
 3. **Dark means four absences, each asserted by a test while WU-5…WU-7 are merged:** `COMMAND_TABLE` has no
-   `indexes` entry (so the published command list, help and usage cannot name it — the existing byte
+   `indexes` entry and `resolveCommand('indexes')` is not defined (so the published command list, help and usage cannot name it — the existing byte
    tests `cli-argv.test.ts:68-133`, `cli.test.ts:156-168` already pin those); `DEFAULT_RESOURCE_BUDGETS`
    has exactly the keys `['envelope', 'tables']` with unchanged values (`budget-admission.test.ts:148-149,
    :258`, untouched); no module-level pipeline for `indexes` exists; and `src/cli.ts` does not reference
@@ -1225,9 +1244,9 @@ unapproved value is indistinguishable from an approved one by numeric validation
    `"indexes"`, all five ceilings and a complete `approval` with `decision` `approved`; the report at
    `calibration.report` exists and `sha256(readReportBytes(report))` equals `calibration.sha256`;
    `table.indexes.budget` passes `withResourceBudget` and is deep-equal (`toEqual`) to the canonical form;
-   and `defaults.indexes` is the **same object** as `table.indexes.budget` (so the table's pipeline was
-   built from the default and not from a copy; the pipeline is built from that budget by the one factory of
-   item 1). If `table.indexes` does **not** exist it reports a violation when `defaults.indexes` exists (no
+   and `defaults.indexes` is the **same object** as `table.indexes.budget` (the entry's `execute` is bound by the one factory of item 1 to the pipeline built from exactly that
+   budget, and `resolveCommand('indexes')` returns that same frozen entry, so what the guard compares is
+   what the dispatch executes). If `table.indexes` does **not** exist it reports a violation when `defaults.indexes` exists (no
    default before registration). A missing, unreadable, unapproved or mismatching record therefore fails
    closed. The production assertion calls it with the real imports in every CI run from WU-6, where it
    passes because nothing is registered.
@@ -1273,8 +1292,11 @@ unapproved value is indistinguishable from an approved one by numeric validation
       size `<=` `maxBytes`, lines `<=` `maxLines`, every line `<=` `maxLineLength` (so a large `K` needs
       several `IndexInfo` lines), `contentLineOccurrences <= 1,000,000`, `entityFieldOccurrences <=
       500,000`, and `composedColumnsUpperBound`/`relationColumnCountUpperBound` below their ceilings;
-      (d) the CI cost of the two spawned runs (wall time, peak memory, bytes written) is recorded and found
-      acceptable. **A candidate for which (a)-(d) cannot be satisfied is not an approvable value.**
+      (d) the CI cost of the two runs (wall time, peak memory, bytes written) is recorded and found
+      acceptable. In WU-7 each run is the **dark runner called from a separate process** (a small script
+      that imports `runIndexesCommand` and an injected `createPipeline(withResourceBudget({ profile:
+      'indexes', … K … }))`); the public `dist/cli.js` does not know the command yet, and **it is first
+      spawned in WU-8**. **A candidate for which (a)-(d) cannot be satisfied is not an approvable value.**
     - **WU-8** (the approved `K`): spawned CLI on the two documents of the report. `K` is **admitted**
       (exit by the read's code, a document, no `E_LIMIT_BUDGET`); `K + 1` is **refused by exactly one
       `E_LIMIT_BUDGET`** whose `details` are `counter: "indexColumnCountUpperBound"`, `observed: K + 1` and
@@ -1286,11 +1308,11 @@ unapproved value is indistinguishable from an approved one by numeric validation
 
 - *Small-budget correctness tests* (WU-6, no calibration): inject tiny ceilings and assert, from
   hand-computed figures, the exact `observed`, the counter name, the order when two counters are exceeded,
-  at-ceiling admission, the figures of the table above, and the numeric-fault path (an internal error,
+  at-ceiling admission (an observation `1` is admitted at the smallest valid ceiling `1`; only observations above `1` can be refused), the measured figures of the table above, and the numeric-fault path (an internal error,
   never a diagnostic). They prove the mechanism and prove nothing about any real ceiling.
 - *Empirical calibration* (WU-7, separately authorised): generated index-heavy inputs (one huge column
   list, very many index lines, many entities, a legacy-heavy variant) run through the real candidate
-  command (`runIndexesCommand`, the real Phase A/B and writer) with injected budgets, measuring peak heap, RSS and output bytes, producing a **recorded**
+  command (`runIndexesCommand`, the real Phase A/B and writer) with injected budgets, measuring peak heap, RSS and output bytes, each measured run being the dark runner in its **own process** (never `dist/cli.js`, which is first spawned in WU-8), producing a **recorded**
   calibration and a proposed ceiling. The ceiling is operational policy, not a memory bound, and its
   approval is a separate decision (D-5). **No ceiling value is chosen by this document.** Renderer
   and encoder stress tests (T-25) are independent of any budget: they feed a hand-built envelope straight
@@ -1407,7 +1429,8 @@ failed once in a full run during r2 validation, passed 3/3 in isolation and in a
 | T-32 | `summary` arithmetic | existing fixtures and inline docs (WU-2); `idx-02`, `idx-03`, `idx-04` (WU-3) | §8.4 identities; `IndexInfo="ix"` alone: `uniquenessUnknown 1`, `shortIndexInfo 1`, `records 1`; `IndexOption` never in `unrecognised`; `objects` sum equals `inspect`'s object count | WU-2 · WU-3 |
 | T-33a | exit `0` cases | seam; sem-08 | `ok`, `degraded`, zero entities, zero records, and a `degraded` run that prints a stderr `a5er: error:` line (`sem-08`) all exit `0`; the three `D_*` codes (info/info/warning) never produce exit `1` | WU-5 seam · WU-8 CLI |
 | T-33b1 | every fatal code has a framing case | the thirteen `E_*` of `SourceStageCode` | a `Record<FatalCode, 'seam' \| 'spawn' \| 'seam-only'>` over the union type, so a new `E_*` member without a case fails `typecheck`; the three severities `D_*` are asserted non-fatal | WU-5 |
-| T-33b2 | fatal framing for **all thirteen**, without reproducing the cause | `runIndexesCommand` with an injected pipeline returning a hand-built failed arm (`{ load: { ok: false, diagnostics: [one fatal] } }`, the shape `refusedLoad` produces, `src/pipeline.ts:69-86`) | exit `1`, the failed framing in both formats, one `a5er: fatal: <code>: <message>` line on stderr, for each code including `E_CODEC_UNAVAILABLE`, `E_TRUNCATED_INPUT`, `E_FILE_CHANGED_DURING_READ` and the three `E_LIMIT_*` size codes, which no ordinary run can reproduce | WU-5 |
+| T-33b2 | fatal framing for **all thirteen**, without reproducing the cause | `runIndexesCommand` with an injected pipeline returning a hand-built failed arm: `{ load: { ok: false, limits, diagnostics: [one or more fatal diagnostics, in order] } }`, the shape `refusedLoad` and `readSource` produce (`src/pipeline.ts:69-86`; **`limits` is a required member**) | **a fatal read relays one or more existing diagnostics, in their existing order, without merging, de-duplicating or adding any**: exit `1`, `status: failed`, `result: null`, the failed framing in both formats, and one `a5er: fatal: <code>: <message>` stderr line **per** fatal diagnostic, none lost and none repeated; for each code including `E_CODEC_UNAVAILABLE`, `E_TRUNCATED_INPUT`, `E_FILE_CHANGED_DURING_READ` and the three `E_LIMIT_*` size codes, which no ordinary run can reproduce. The admission refusal contributes exactly **one** `E_LIMIT_BUDGET` | WU-5 |
+| T-33b2b | multiple diagnostics in one failed read | the same injected failed arm carrying `E_TRUNCATED_INPUT` then `E_IO` (a short read followed by a close failure, the existing evidence of `tests/io.test.ts:458-486` and `src/io/read.ts:185-195`), and `E_EMPTY_INPUT` then `E_IO` | stderr is exactly two `a5er: fatal:` lines in that order; JSON `diagnostics` has exactly those two entries in that order (second `details.op` `"close"`); the text `# diagnostics:` note groups them as `fatal 2` with both codes present once each; exit `1`, `status: failed`, `result: null` | WU-5 |
 | T-33b3 | fatal conditions reproducible by a **spawned** CLI in the ordinary CI | `E_IO` (absent path, `tests/cli.test.ts:399-420`), `E_EMPTY_INPUT` (zero-byte file), `E_BINARY_INPUT` (`hst-02`), `E_UNDECODABLE` (`enc-04`), `E_UNRECOGNIZED_DOCUMENT` (plain bytes without a header, inline) | the same framing and exit code through the real process; **`E_LIMIT_BUDGET` is not in this row**: its spawned boundary is T-39e and exists only after WU-7; **excluded** because they need a seam or an unreasonable file: `E_TRUNCATED_INPUT`, `E_FILE_CHANGED_DURING_READ`, `E_CODEC_UNAVAILABLE` (needs a Node without full ICU), `E_LIMIT_BYTES` / `E_LIMIT_LINES` / `E_LIMIT_LINE_LENGTH` (64 MiB, 2,000,001 lines, a 4 MiB line); `E_NOT_A_FILE` by FIFO is POSIX-only (T-33b4) | WU-8 |
 | T-33b4 | `E_NOT_A_FILE` | spawned CLI on a FIFO; **POSIX only** (`tests/io-fifo.test.ts:133-145`) | exit `1`, failed framing | WU-8 |
 | T-33c1 | selection failures and operand arity — **pure and seam** | `runIndexesCommand` with an injected pipeline; the operand-count function | every selection failure of §9.2 → exit `4`, empty stdout, the §9.2 line; the arity cases of T-19d; **no** shared-scanner behaviour | WU-5 |
@@ -1424,12 +1447,14 @@ failed once in a full run during r2 validation, passed 3/3 in isolation and in a
 | T-38d | first stdout event wins, late callbacks — **writer unit** | `ControlledWritable` with an iterator that throws on `next()` 2 while write 0's callback is completed later with `ENOSPC`; and a write error on chunk 1 with an iterator that would throw on chunk 2 | rows 1 and 2 of §9.2 B: `70`, `D` + `GEN`, the late write error ignored; `74`, `D` + `WR`, `next()` not called again; later events ignored after `EPIPE`/early close (pinned `:746-810`) | WU-5 |
 | T-38e | stderr **generation** failure (line-source factory, `[Symbol.iterator]()`, `next()`) — **writer unit only** | injected line source | `70`, complete stdout, `D`-so-far + `DIAG`; the command's own line source cannot be replaced, so there is no command-wiring variant | WU-5 |
 | T-38f | stderr **transport** failure (`EPIPE` and another code; error, close, synchronous throw) — **writer unit** and **command wiring** (injected failing stderr stream) | injected | exit unchanged, no line added, lines already written stay | WU-5 |
-| T-38g | combined failures — **writer unit** | `ControlledWritable` and injected line sources: `big` = one 65,536-unit element; `sync-throw` = a stream whose `write()` throws; rows 3, 4, 5a, 5b, 5c, 5d, 6, 7, 8 of §9.2 B | exactly the exit codes and delivered stderr bytes of §9.2 B, **including 5a (exit `70`, 0 bytes) versus 5b (the read's code, 0 bytes)**, which differ only in whether a second chunk is yielded before the throw | WU-5 |
+| T-38g | combined failures — **writer unit** | `ControlledWritable` and injected line sources: `big` = one 65,536-unit element; `sync-throw` = a stream whose `write()` throws; rows 3, 4, 5a, 5b, 5c, 5d, 6, 7a, 7b, 7c, 7d, 8 of §9.2 B | exactly the exit codes and delivered stderr bytes of §9.2 B, **including 5a (exit `70`, 0 bytes) versus 5b (the read's code, 0 bytes)**, which differ only in whether a second chunk is yielded before the throw ; **factory-throw rows, exact bytes:** 7a → `DIAG`, exit `70`; 7b → `WR(ENOSPC)` then `DIAG`, exit `74`; 7c → `EC` then `DIAG`, exit `74`; 7d → no bytes, exit `74` (the stdout outcome outranks the stderr generation failure in every case) | WU-5 |
 | T-38h | one representative per stdout outcome — **command wiring** | `runIndexesCommand` with an injected `ControlledWritable` as `stdout` (`EPIPE`, `ENOSPC`, early close) | the §9.2 A rows through the command (exit, stderr bytes, `D` still written on `EPIPE`) | WU-5 |
-| T-39a | small-budget correctness | `createPipeline(withResourceBudget({ profile: 'indexes', … }))` with tiny **test-local** ceilings, hand-computed figures | one `E_LIMIT_BUDGET` with `counter: "indexColumnCountUpperBound"` and the exact `observed` for **every row of the §10.2 table**, summed over a document (for example `5` for `idx-01` line 11, `4` for `"ix",1,"",""`, `5` for `"ix","7,8","a",""`, `2` for `Index=ix=0,`, `4` for the unterminated quote, `5` for each escape case, `1`/`2`/`3` for the one-, two- and three-element records, `12` for the two-`IndexInfo`-plus-two-`Index` entity, `1` for `IndexInfo=`); `IndexOption` not counted; keys in `[View]`/`[Subtype]` not counted; **each of those documents is also decoded and its real column counts asserted `<=` its observation** (the bound property, never equality); exactly-at-ceiling admitted; all three post-scan observations proved before any comparison; precedence composed → relation → index when several are exceeded; a numeric fault is an internal error (`ResourceMeasureError`/`ResourceAdmissionError`, exit `70` with `GEN`), never an `E_LIMIT_BUDGET`; a bad ceiling is rejected at construction; `limits` preserved, `unsupported []`, `truncated false`, exit `1`, per-format failure framing | WU-6 |
+| T-39a1 | the measured observation, **directly** | `measure(scan)` on a document built from each row of the §10.2 table (and `idx-01` line 11) | `counters.indexColumnCountUpperBound` equals the hand-computed sum exactly (`5` for `idx-01` line 11, `4` for `"ix",1,"",""`, `5` for `"ix","7,8","a",""`, `2` for `Index=ix=0,`, `4` for the unterminated quote, `5` for each escape case, `1`/`2`/`3` for the one-, two- and three-element records, `12` for the two-`IndexInfo`-plus-two-`Index` entity, `1` for `IndexInfo=`, `Index=ix=0` and `Index=ix`); `IndexOption` and keys in `[View]`/`[Subtype]` contribute `0`; the document is also decoded and each real column count is asserted `<=` its observation (the bound, never equality) | WU-6 |
+| T-39a2 | admission with a valid small budget | `createPipeline(withResourceBudget({ profile: 'indexes', … }))` with **test-local** ceilings (every ceiling a positive safe integer; the other four set permissively) | **`observed = 1` documents are admitted at ceiling `1`** (exactly-at-ceiling is admitted; a ceiling of `0` is not a usable budget, so a `1` can never be refused by this counter); **every `observed > 1` document is refused at ceiling `observed − 1`** by exactly one `E_LIMIT_BUDGET` whose `details` are `counter: "indexColumnCountUpperBound"`, `observed` and `ceiling` (all three asserted), exit `1`, `limits` preserved, `unsupported []`, `truncated false`, per-format failure framing; and admitted at ceiling `observed` | WU-6 |
+| T-39a3 | precedence and validation | the same injected pipelines | all three post-scan observations are proved comparable before any comparison; when several counters are exceeded the order is composed → relation → index; a ceiling of `0`, a negative, a non-integer or a missing member is rejected **at construction** with `ResourceAdmissionError` (it never becomes `E_LIMIT_BUDGET`); an unprovable figure during a call is an internal `ResourceMeasureError`/`ResourceAdmissionError`, exit `70` with `GEN`, never an `E_LIMIT_BUDGET` | WU-6 |
 | T-39b | empirical ceiling calibration | **not a test**: the real candidate command with injected candidate budgets; separately authorised | a recorded measurement of peak heap, RSS and output bytes on generated index-heavy inputs and the approved ceiling; no assertion about memory safety | WU-7 |
 | T-39d | boundary-input feasibility for the candidate `K` | **not a test**: the WU-7 report | the recipe, the independently computed observations `K` and `K + 1`, the proof of §10.2 item 10 (c), and the CI cost (d); a candidate that fails is not approvable | WU-7 |
-| T-39c | enable guard | `indexesEnableViolations` over injected inputs, and over the real `COMMAND_TABLE`/`DEFAULT_RESOURCE_BUDGETS`/record | the nine allowed/rejected states of §10.2 item 7; the production assertion with the real imports; the static `cli.ts` guard of §10.2 item 2(b). **In-process and static: no spawned run** | WU-6 (function, its nine states, production assertion while dark) · WU-8 (production assertion with the approved record) |
+| T-39c | enable guard | `indexesEnableViolations` over injected inputs, and over the real `COMMAND_TABLE`/`DEFAULT_RESOURCE_BUDGETS`/record | the nine allowed/rejected states of §10.2 item 7; the production assertion with the real imports; the static `cli.ts` check, the `resolveCommand` identity and frozen-entry tests and the budget-wiring test of §10.2 item 2. **In-process and static: no spawned run** | WU-6 (function, its nine states, production assertion while dark) · WU-8 (production assertion with the approved record) |
 | T-39e | boundary through the real dispatch | spawned `dist/cli.js` on the two documents of the WU-7 report | `K` admitted; `K + 1` refused by exactly one `E_LIMIT_BUDGET` with `counter`, `observed: K + 1`, `ceiling: K`; any other outcome fails; if the run cannot be produced the command stays disabled | WU-8 |
 | T-40 | other commands unaffected | existing `tables`/`columns`/`relations`/`inspect`/`validate` suites | identical bytes and identical refusals under their own profiles | WU-6 · WU-8 |
 | T-41 | immutability | `imm-01` style, **both formats**, success and selection-failure | staged file hash and mtime unchanged after `indexes` | WU-8 |
@@ -1499,7 +1524,7 @@ Paths are given for the **`indexes` envelope** (`E0` = `result.entities[0]` = `E
 | Marker | **Must appear at exactly these JSON paths** | **Must not appear at** |
 |---|---|---|
 | `NAME_M1` | `E0.indexes.canonical[0].name.value`; `….name.raw` (`"NAME_M1"`, with quotes); `….raw` (the whole line value) | any `legacy`, `legacyOptions`, `unsupported`, `diagnostics`, `E1` |
-| `COL_M2` | `E0.indexes.canonical[0].columns[0].value` and `.raw`; `E0.indexes.canonical[0].raw`; `E0.indexes.legacy[0].columns[0].value` and `.raw`; `E0.indexes.legacy[0].payload.value` and `.payload.raw` and `.raw`; the same four legacy paths under `E1.indexes.legacy[0]`; `unsupported[0].raw` and `unsupported[2].raw` (the view and subtype key lines name it) | `diagnostics`, `legacyOptions`, any `name` |
+| `COL_M2` | `E0.indexes.canonical[0].columns[0].value` and `.raw`; `E0.indexes.canonical[0].raw`; `E0.indexes.legacy[0]`: the same **five** paths (`columns[0].value`, `columns[0].raw`, `payload.value`, `payload.raw`, the record `raw`); the same **five** paths under `E1.indexes.legacy[0]` (`columns[0].value`, `columns[0].raw`, `payload.value`, `payload.raw`, and the record `raw`); `unsupported[0].raw` and `unsupported[2].raw` (the view and subtype key lines name it) | `diagnostics`, `legacyOptions`, any `name` |
 | `OPT_M3` | **decoded** `OPT_M3'X` only at `E0.indexes.canonical[0].option.value`; **written** `OPT_M3\qX` at `….option.raw` (`"OPT_M3\qX"`, quoted) and `E0.indexes.canonical[0].raw` | `option.value` must **not** contain `\q`; `legacy`, `legacyOptions`, `unsupported`, `diagnostics` |
 | `LEGN_M4` | `E0.indexes.legacy[0].name.value` and `.name.raw` (both `LEGN_M4`, no quotes); `….payload.value`, `….payload.raw`, `….raw` (`LEGN_M4=0,COL_M2`) | `canonical`, `legacyOptions`, `E1`, `unsupported`, `diagnostics` |
 | `IXOP_M5` | `E0.indexes.legacyOptions[0].payload.value`, `.payload.raw`, `.raw` (all `IXOP_M5`, unquoted as written) | `canonical`, `legacy`, `unsupported`, `diagnostics` |
@@ -1519,7 +1544,7 @@ Spans, derived from the text (not from output): `E0.span` `{sectionIndex 2, star
 **Text**: `ENT_M0`, `NAME_M1`, `COL_M2`, `OPT_M3'X` (the decoded form; the written `\q` form **never**),
 `LEGN_M4`, `IXOP_M5`, `ENT_L` and `LEGL_M8` appear **only in table rows** (`ENTITY`, `INDEX`, `COLUMNS`,
 `TEXT` cells); `VIEWIX_M6`, `VIEWOPT_M6`, `SUBIX_M7` appear **nowhere** (the text prints only the
-`# unsupported: 3 (unknown-key 2, subtype-membership 1)` count); `v_m6`, `s_m7` appear nowhere (the group
+`# unsupported: 3 (unknown-key 2, subtype-membership 1); kept verbatim, not interpreted` note, complete with its suffix); `v_m6`, `s_m7` appear nowhere (the group
 lines print fixed messages and line numbers, never `details`). **stderr** is **empty** and exit is `0`
 here, *by design of this document*: the diagnostics that fire are `info` and `warning`, so nothing reaches
 stderr; **the stderr no-leak check is T-43a**, whose document carries an `error`-severity diagnostic, so
@@ -1644,7 +1669,7 @@ Position="Main",30,30
 **10** (`details.object` `ent_a`) and **26** (`ent_c`) — none for `ent_b` (line 16 `PName`, `IndexOption` at
 18); sections 4 (parsed 4), keys 15 (parsed 15), lines 27. Records: `ent_a` legacy 10 (`observed`), option 11;
 `ent_b` option 18; `ent_c` legacy 26 (`observed`, `uniqueness null`, columns `a`,`b`); `primarySource
-legacy`, roles `primary` for legacy and `compatibility` for options. Tallies: 76 / 7 / 3 / 3 / 3. Rows:
+legacy`; **every record has `role: "primary"`** — lines 10, 11, 18 and 26 alike (`Index` and `IndexOption` share the single legacy role, `src/schema/indexinfo.ts:215-228`; under `FORMAT:19` that role is `primary`). The inspect golden and the T-14 text oracle (`ROLE` column `primary` on all four rows) carry the same value. Tallies: 76 / 7 / 3 / 3 / 3. Rows:
 `(2,8,'entity','ent_a',null,1,0,1,null)`, `(3,16,…'ent_b',null,1,0,1,null)`, `(4,23,…'ent_c',null,2,0,2,null)`.
 Page-review row: `[[2,12,'resolved Main@5'],[3,19,…@5],[4,27,…@5]]` (`PageInfo` is line 5 because there are two
 header comment lines). *Guards:* `^Index=` present, no `^IndexInfo=`; columns declared; no empty raw with a span.
@@ -2023,14 +2048,14 @@ WU-6; the *calibration record* from WU-7; the *registered command* only at WU-8.
 | Unit | Content | Depends on | Acceptance (owned facets) |
 |---|---|---|---|
 | WU-0 | Approve this design; decide D-1…D-11 (incl. D-1b, D-5a/b, D-10a/b/c/d) | — | recorded decisions; no code |
-| WU-1 | Behaviour-neutral refactor: the side-effect-free `src/commands.ts` dispatch table of §10.2 (`entry(run, budget)` factory) and `cli.ts` dispatching through it at one generic call site; neutral object-selection helper (eligibility per command); `export` (only) of `jsonIndexes` + its three serialisers and of the note renderers/helpers listed in §10.1 | WU-0 | all existing suites and the 88-run byte fence unchanged; no golden edit; no emitted byte changes; the table lists exactly `tables`, `columns`, `relations` (+ the envelope pipeline of `inspect`/`validate`) and **no** `indexes` entry; the static guard test of §10.2 item 2(b) |
+| WU-1 | Behaviour-neutral refactor: the side-effect-free `src/commands.ts` of §10.2 (frozen entries from one `entry(name, run, budget)` factory, `resolveCommand`, no `pipeline` option on `execute`) and `cli.ts` dispatching the view commands through `resolveCommand(name).execute(…)` at one call site (`inspect`/`validate` untouched); neutral object-selection helper (eligibility per command); `export` (only) of `jsonIndexes` + its three serialisers and of the note renderers/helpers listed in §10.1 | WU-0 | all existing suites and the 88-run byte fence unchanged; no golden edit; no emitted byte changes; the table lists exactly `tables`, `columns`, `relations` and **no** `indexes` entry; the static check and the in-process identity/wiring tests of §10.2 item 2 |
 | WU-2 | Envelope types, the pure projection `src/view/indexes.ts`, the type-level test; `encodeJson` accepts the new envelope type; confirm `startLine == keyLine`. Evidence: existing fixtures and inline documents only | WU-1 | JSON facets, in-process: T-01, T-02, T-03, T-04a, T-05, T-06, T-07, T-08, T-09, T-10, T-11a, T-11b, T-12c, T-15, T-17, T-19a, T-19b, T-19c1, T-20b, T-22b, T-24b, T-25a, T-26, T-27b, T-27c, T-28, T-29a, T-30, T-32, T-43a, T-44, T-46; `contractVersion` `0.1.0`; `readonly schema?: never`. **Not** text, **not** `indexes`-profile behaviour, **not** the registered `idx-*` fixtures, **no** generated helper |
 | WU-3 | The registered fixtures per D-10 (`idx-02`…`idx-06`; `idx-01` under D-10a), their registry entries, `.gitignore` negations, independently derived `inspect` goldens, `cli-expectations`, `TABLE_EXPECTATIONS` and page-review entries, provenance rows, every count/list/distribution edit of §11.3 (and D-10c), and the independent `idx-05` assertion | WU-2, D-10 | T-04b, T-12a, T-12b, T-13, T-20a, T-21, T-22a, T-23, T-24b, T-30, T-32, T-42; G-8/G-9, the fixtures-content and provenance guards; the `preserving` entry of `idx-05` |
 | WU-4 | The text renderer `src/text/indexes.ts`, `tests/helpers/indexes-text-expectations.ts` (a complete hand-authored block per registered fixture and per inline example) | WU-3 | text facets, with hand-built envelopes or the registered/inline documents: T-01, T-02, T-03, T-04a, T-04b, T-05, T-06, T-07, T-08, T-09, T-10, T-11a, T-11b, T-12a, T-12b, T-14, T-15, T-19c2, T-20a, T-20b, T-21, T-22a, T-23, T-24a, T-24c, T-25b, T-27a, T-27c, T-31, T-43a, T-44, T-46 |
-| WU-5 | The dark command module (Phase A/B, operand-count function, writer wiring, failure phases): **required `pipeline` option, no default pipeline, not registered**, reachable only through the in-process seam with an injected `createPipeline(DEFAULT_RESOURCE_BUDGETS.tables)` or a controlled `IntegrationPipeline`; the additional `tests/io-stdout.test.ts` pins of §9.2 | WU-4 | T-06, T-16, T-18, T-19a, T-19b, T-19d, T-25c, T-33a, T-33b1, T-33b2, T-33c1, T-35, T-36a, T-37a, T-38a, T-38b, T-38c, T-38d, T-38e, T-38f, T-38g, T-38h, T-43b; all portable, **in-process**, with injected pipelines and `ControlledWritable`; the existing commands' suites unchanged; the module is unreachable from the built CLI and `src/cli.ts` does not reference it |
-| WU-6 | Admission, dark: `indexColumnCountUpperBound` in `measure`, the `indexes` profile type and `withResourceBudget` arm, the post-scan comparison **last**, `E_LIMIT_BUDGET` for the counter, `indexesEnableViolations` and its production assertion, the approval-record schema. `DEFAULT_RESOURCE_BUDGETS` keeps its explicit two-key type and **no** `indexes` member, no default pipeline. **No spawned test depends on an undecided value** | WU-5 | T-29b, T-39a, T-39c, T-40, T-45a, T-45b; the `tables`/`envelope` profiles and `DEFAULT_RESOURCE_BUDGETS` byte-for-byte unchanged; the production assertion passes because nothing is registered |
+| WU-5 | The dark command module (Phase A/B, operand-count function, writer wiring, failure phases): **required `pipeline` option, no default pipeline, not registered**, reachable only through the in-process seam with an injected `createPipeline(DEFAULT_RESOURCE_BUDGETS.tables)` or a controlled `IntegrationPipeline`; the additional `tests/io-stdout.test.ts` pins of §9.2 | WU-4 | T-06, T-16, T-18, T-19a, T-19b, T-19d, T-25c, T-33a, T-33b1, T-33b2, T-33b2b, T-33c1, T-35, T-36a, T-37a, T-38a, T-38b, T-38c, T-38d, T-38e, T-38f, T-38g, T-38h, T-43b; all portable, **in-process**, with injected pipelines and `ControlledWritable`; the existing commands' suites unchanged; the module is unreachable from the built CLI and `src/cli.ts` does not reference it |
+| WU-6 | Admission, dark: `indexColumnCountUpperBound` in `measure`, the `indexes` profile type and `withResourceBudget` arm, the post-scan comparison **last**, `E_LIMIT_BUDGET` for the counter, `indexesEnableViolations` and its production assertion, the approval-record schema. `DEFAULT_RESOURCE_BUDGETS` keeps its explicit two-key type and **no** `indexes` member, no default pipeline. **No spawned test depends on an undecided value** | WU-5 | T-29b, T-39a1, T-39a2, T-39a3, T-39c, T-40, T-45a, T-45b; the `tables`/`envelope` profiles and `DEFAULT_RESOURCE_BUDGETS` byte-for-byte unchanged; the production assertion passes because nothing is registered |
 | WU-7 | **Calibration and ceiling approval — separately authorised, its own change.** Run the empirical calibration against the real candidate command (`runIndexesCommand`) with injected candidate budgets; verify the `K`/`K + 1` boundary inputs (§10.2 item 10); merge **the calibration report and `docs/calibration/indexes-budget.json`** after review and approval by someone other than the WU-8 author, **into `main` before WU-8 starts**. No `src/` or test change | WU-6 | T-39b, T-39d: a recorded calibration, the report digest in the record equal to the SHA-256 of the report's content bytes, an approval statement naming the digest and the five ceilings; operational policy, not a memory bound; issue #27 updated by its owner and **not** closed by this work |
-| WU-8 | **Enable, one change, after WU-7 is merged:** the `indexes` table entry (`entry(runIndexesCommand, DEFAULT_RESOURCE_BUDGETS.indexes)`), `DEFAULT_RESOURCE_BUDGETS.indexes` with the values **read from the merged record** (canonical form `{ profile, ...ceilings }`), `COMMANDS`/help/USAGE/misuse sentence (D-6), the pinned expectations of §12.2; the diff must **not** touch the record or the report | WU-6, WU-7 | T-11a, T-16, T-18, T-24b, T-24c, T-27c, T-28, T-33a, T-33b3, T-33b4, T-33c2, T-34, T-35, T-36b, T-37b, T-39c, T-39e, T-40, T-41, T-42, T-43a, T-43b, T-44, T-45c, T-46. **In-process / static** (no spawn): T-39c, T-45c. **Spawned**, both formats where the row says so: the CLI-facet rows (T-39e, T-33a, T-33b3, T-33b4, T-33c2, T-34, T-36b, T-37b …). `build`, `typecheck`, `lint`, `format:check`, `test` green on the full CI matrix. If the `K`/`K + 1` run cannot be produced, WU-8 is not merged. **No earlier merge makes `indexes` reachable** |
+| WU-8 | **Enable, one change, after WU-7 is merged:** the `indexes` table entry (`entry('indexes', runIndexesCommand, DEFAULT_RESOURCE_BUDGETS.indexes)`), `DEFAULT_RESOURCE_BUDGETS.indexes` with the values **read from the merged record** (canonical form `{ profile, ...ceilings }`), `COMMANDS`/help/USAGE/misuse sentence (D-6), the pinned expectations of §12.2; the diff must **not** touch the record or the report | WU-6, WU-7 | T-11a, T-16, T-18, T-24b, T-24c, T-27c, T-28, T-33a, T-33b3, T-33b4, T-33c2, T-34, T-35, T-36b, T-37b, T-39c, T-39e, T-40, T-41, T-42, T-43a, T-43b, T-44, T-45c, T-46. **In-process / static** (no spawn): T-39c, T-45c. **Spawned**, both formats where the row says so: the CLI-facet rows (T-39e, T-33a, T-33b3, T-33b4, T-33c2, T-34, T-36b, T-37b …). `build`, `typecheck`, `lint`, `format:check`, `test` green on the full CI matrix. If the `K`/`K + 1` run cannot be produced, WU-8 is not merged. **No earlier merge makes `indexes` reachable** |
 | WU-9 | README, help examples, `docs/architecture.md` / `test-strategy.md` / `human-cli.md` corrections, Agent Skill update | a verified, released `indexes` | documents only shipped, verified behaviour; separate PR |
 
 In every plan the order is fixed: **WU-7 is approved and merged first, WU-8 afterwards and in its own
