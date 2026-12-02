@@ -45,7 +45,6 @@
 import { DEFAULT_RESOURCE_BUDGETS } from './budget/index.js';
 import { VERSION } from './index.js';
 import { resolveCommand } from './commands.js';
-import type { CommandOptionsByName, ViewCommandName } from './commands.js';
 import type {
   JsonColumnsCommand,
   JsonCommand,
@@ -411,20 +410,50 @@ function main(argv: readonly string[]): Invocation {
   }
 }
 
-/** The three `Invocation` arms a `src/commands.ts` entry runs. */
+/** The three view commands this build dispatches (the non-`result` `Invocation` arms). */
+type ViewCommandName = 'tables' | 'columns' | 'relations';
+
+/** Those three `Invocation` arms. */
 type ViewInvocation = Extract<Invocation, { readonly kind: ViewCommandName }>;
+
+/**
+ * The options every view command shares, as this file builds them.
+ *
+ * The shapes here are declared rather than imported, because §10.2's type-only import table is
+ * exactly `./json/index.js` and `./validate/index.js`; each one is structurally the command
+ * runner's own options minus its `pipeline` seam, so the entry's `execute` still type-checks it.
+ */
+interface SharedCommandOptions {
+  readonly path: string;
+  readonly format: OutputFormat;
+  readonly stdout: typeof process.stdout;
+  readonly stderr: typeof process.stderr;
+  readonly onPhaseACode?: (code: number) => void;
+}
+
+/**
+ * The per-command options the dispatch below passes: `columns` carries the required `name` operand,
+ * `tables` and `relations` do not — the same requirement the command table's own option types make
+ * (T-39f rule 3, §10.2 item 1). The name/options correspondence therefore lives here, where the
+ * single call site is, instead of widening the table.
+ */
+interface ViewCommandOptions {
+  readonly tables: SharedCommandOptions;
+  readonly columns: SharedCommandOptions & { readonly name: string };
+  readonly relations: SharedCommandOptions;
+}
 
 /**
  * Run one view command through its table entry.
  *
- * The one place the CLI calls `execute` (T-39f rule 3), and generic so the command name and the
- * options agree: `Name` selects that command's own options type, which is why `columns` requires
- * its name operand and `tables`/`relations` do not. The entry still takes no `pipeline`, so this
- * process cannot supply or replace one.
+ * The one place the CLI calls `execute` (T-39f rule 3), generic over the command name so the name
+ * and the options agree: `Name` selects that command's options above, which is why `columns`
+ * requires its name operand and `tables`/`relations` do not. The entry still takes no `pipeline`,
+ * so this process cannot supply or replace one.
  */
 async function dispatch<Name extends ViewCommandName>(
   name: Name,
-  options: CommandOptionsByName[Name],
+  options: ViewCommandOptions[Name],
 ): Promise<number> {
   const code = await resolveCommand(name).execute(options);
   return code;

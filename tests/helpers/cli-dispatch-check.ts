@@ -20,8 +20,8 @@
  *    `type` modifier inside the braces, no default, no namespace, no side-effect-only form, no
  *    dynamic `import(` and no `require(`; an import list that names no binding is rejected, the
  *    canonical `resolveCommand` binding must exist (an occurrence count alone is not enough), and
- *    type-only imports are allowed only from `./json/index.js`, `./validate/index.js` and
- *    `./commands.js` with the names listed;
+ *    type-only imports are allowed only from `./json/index.js` and `./validate/index.js` with the
+ *    names listed — the approved §10.2 set, which this check keeps exact;
  * 2. the identifier `resolveCommand` occurs exactly twice: its import and the dispatch;
  * 3. exactly one `.execute` and it is a **call** — `.execute(` followed by a balanced argument list
  *    — whose receiver is `resolveCommand(<balanced arguments>)` immediately preceded by `await`; a
@@ -31,8 +31,9 @@
  *    one envelope call — and `DEFAULT_RESOURCE_BUDGETS` is only ever read as `.envelope`.
  *
  * **Line terminators.** `LF`, `CRLF`, `CR`, `U+2028` and `U+2029` all end a `//` comment and the
- * shebang, so a banned import after a comment is never swallowed; a raw line terminator inside a
- * quoted string is unterminated syntax and fails closed.
+ * shebang, so a banned import after a comment is never swallowed. Inside a quoted string the lexer
+ * follows ECMAScript: raw `U+2028`/`U+2029` are content, raw `LF`/`CR`/`CRLF` fail closed, and a
+ * backslash before any line terminator is one line continuation (`\` + `CRLF` included).
  *
  * **What it does not check:** computed or dynamic access, anything outside `src/cli.ts`, or which
  * command name is passed (the argv suite owns that).
@@ -70,10 +71,6 @@ const TYPE_IMPORTS: Readonly<Record<string, readonly string[]>> = {
     'JsonTablesCommand',
   ],
   './validate/index.js': ['Integration'],
-  // The WU-1 dispatch helper is generic over the command name and its options type, so `cli.ts`
-  // imports these two type-only names from the command table: the visible type-table edit §10.2
-  // anticipates. The runtime table above is unchanged by it.
-  './commands.js': ['CommandOptionsByName', 'ViewCommandName'],
 };
 
 /** JavaScript's line terminators: `LF`, `CR`, `U+2028` and `U+2029`. */
@@ -126,13 +123,36 @@ function lex(source: string): LexResult {
     // `LF`, `CR` (also the `CRLF` pair), `U+2028` and `U+2029` are all whitespace to the lexer.
     isLineTerminator(ch);
 
-  /** A quoted string: its text is one `string` token, escapes included, never code. */
+  /**
+   * A quoted string: its text is one `string` token, escapes included, never code.
+   *
+   * This follows ECMAScript's own string rules, checked against Node 24 (`new Function`):
+   *
+   * - a raw `LF`, `CR` or `CRLF` inside a quoted string is a syntax error and fails closed;
+   * - raw `U+2028` and `U+2029` are ordinary string content (ES2019+), so they are accepted;
+   * - a backslash followed by a line terminator is a **line continuation**, consumed and not part
+   *   of the text, and `\` + `CRLF` is one continuation (not `\` + `CR` and a stray `LF`);
+   * - any other backslash escape is kept verbatim in the token text.
+   */
   const readString = (quote: string): boolean => {
     index += 1;
     let value = '';
     while (index < length) {
       const ch = source[index];
+      if (ch === undefined) break;
       if (ch === '\\') {
+        const next = source[index + 1];
+        if (next === undefined) return fail('unterminated string literal');
+        if (next === '\r') {
+          // `\` + CRLF is one continuation; `\` + CR alone is one as well.
+          index += source[index + 2] === '\n' ? 4 : 3;
+          continue;
+        }
+        if (isLineTerminator(next)) {
+          // `\` + LF, `\` + U+2028, `\` + U+2029.
+          index += 3;
+          continue;
+        }
         value += source.slice(index, index + 2);
         index += 2;
         continue;
@@ -142,9 +162,8 @@ function lex(source: string): LexResult {
         push('string', value);
         return true;
       }
-      if (ch !== undefined && isLineTerminator(ch)) {
-        return fail('unterminated string literal');
-      }
+      // A raw CR, LF or CRLF cannot appear in a quoted string; U+2028/U+2029 can.
+      if (ch === '\n' || ch === '\r') return fail('unterminated string literal');
       value += ch;
       index += 1;
     }
@@ -393,7 +412,9 @@ function checkImports(tokens: readonly Token[]): ImportScan {
     const specifier = specifierToken.value;
 
     const table = typeOnly ? TYPE_IMPORTS : RUNTIME_IMPORTS;
-    const allowed = table[specifier];
+    // Own-property lookup only: a specifier such as `constructor` or `__proto__` must be "not in
+    // the table", never a function inherited from `Object.prototype` (which used to throw).
+    const allowed = Object.hasOwn(table, specifier) ? table[specifier] : undefined;
     const form = typeOnly ? 'type-only' : 'runtime';
     if (names.length === 0) {
       violations.push(

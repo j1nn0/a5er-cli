@@ -417,12 +417,19 @@ describe('line terminators (§10.2 item 2)', () => {
     'void extra;',
   ].join('\n');
 
+  // Real code points, built from their numbers so no escape can be mistaken for the text.
+  const LF = String.fromCharCode(0x0a);
+  const CR = String.fromCharCode(0x0d);
+  const CRLF = String.fromCharCode(0x0d, 0x0a);
+  const LS = String.fromCharCode(0x2028);
+  const PS = String.fromCharCode(0x2029);
+
   const TERMINATORS: readonly (readonly [string, string])[] = [
-    ['LF', '\n'],
-    ['CRLF', '\r\n'],
-    ['CR', '\r'],
-    ['U+2028', '\u2028'],
-    ['U+2029', '\u2029'],
+    ['LF', LF],
+    ['CRLF', CRLF],
+    ['CR', CR],
+    ['U+2028', LS],
+    ['U+2029', PS],
   ];
 
   for (const [label, terminator] of TERMINATORS) {
@@ -448,16 +455,125 @@ describe('line terminators (§10.2 item 2)', () => {
   }
 
   it('ends a shebang at a CR or U+2028 terminator instead of swallowing the file', () => {
-    const source = `#!/usr/bin/env node${'\u2028'}${PASS_SOURCE}`;
+    const source = `#!/usr/bin/env node${LS}${PASS_SOURCE}`;
     expect(checkCliDispatch(source)).toEqual([]);
 
-    const withBanned = `#!/usr/bin/env node${'\r'}${PASS_SOURCE.replace(
+    const withBanned = `#!/usr/bin/env node${CR}${PASS_SOURCE.replace(
       "import { resolveCommand } from './commands.js';\n",
       `${"import { resolveCommand } from './commands.js';"}\n${BANNED_IMPORT}`,
     )}`;
     expectFailure(
       withBanned,
       "rule 1: runtime import from './view-dispatch.js' is not in the allowed table",
+    );
+  });
+});
+
+describe('string literals (§10.2 item 2)', () => {
+  // Real code points, built from their numbers: `String.fromCharCode(0x2028)` is one U+2028
+  // character in the input, never the six-character text `\u2028`.
+  const LF = String.fromCharCode(0x0a);
+  const CR = String.fromCharCode(0x0d);
+  const CRLF = String.fromCharCode(0x0d, 0x0a);
+  const LS = String.fromCharCode(0x2028);
+  const PS = String.fromCharCode(0x2029);
+
+  /** ECMAScript accepts these inside a quoted string, so the checker must not invent a violation. */
+  const ACCEPTED: readonly (readonly [string, string])[] = [
+    ['a raw U+2028 in single quotes', `const s1 = 'a${LS}b';`],
+    ['a raw U+2028 in double quotes', `const s1 = "a${LS}b";`],
+    ['a raw U+2029 in single quotes', `const s2 = 'a${PS}b';`],
+    ['a raw U+2029 in double quotes', `const s2 = "a${PS}b";`],
+    ['backslash + CRLF in single quotes', `const s3 = 'a\\${CRLF}b';`],
+    ['backslash + CRLF in double quotes', `const s3 = "a\\${CRLF}b";`],
+    ['backslash + LF in single quotes', `const s4 = 'a\\${LF}b';`],
+    ['backslash + LF in double quotes', `const s4 = "a\\${LF}b";`],
+    ['backslash + CR in single quotes', `const s5 = 'a\\${CR}b';`],
+    ['backslash + CR in double quotes', `const s5 = "a\\${CR}b";`],
+    ['backslash + U+2029 in single quotes', `const s6 = 'a\\${PS}b';`],
+  ];
+
+  for (const [label, statement] of ACCEPTED) {
+    it(`accepts ${label}`, () => {
+      // The statement carries the real code point; a banned import before it still fails, so the
+      // whole input is lexed and not silently skipped.
+      expect(checkCliDispatch(`${PASS_SOURCE}\n${statement}`)).toEqual([]);
+    });
+  }
+
+  /** A raw `LF`, `CR` or `CRLF` inside a quoted string is a syntax error: fail closed. */
+  const REJECTED: readonly (readonly [string, string])[] = [
+    ['a raw LF inside single quotes', `const s7 = 'a${LF}b';`],
+    ['a raw LF inside double quotes', `const s7 = "a${LF}b";`],
+    ['a raw CR inside single quotes', `const s8 = 'a${CR}b';`],
+    ['a raw CRLF inside single quotes', `const s9 = 'a${CRLF}b';`],
+    ['a raw CRLF inside double quotes', `const s9 = "a${CRLF}b";`],
+    ['a single-quoted string that never closes', `const s10 = 'a${LS}b;`],
+    ['a double-quoted string that never closes', `const s10 = "a${PS}b;`],
+  ];
+
+  for (const [label, statement] of REJECTED) {
+    it(`fails closed on ${label}`, () => {
+      expectFailure(`${PASS_SOURCE}\n${statement}`, 'unterminated string literal');
+    });
+  }
+
+  it('does not treat a U+2028 inside a string as the end of a preceding line comment', () => {
+    // The `//` comment ends at the first real terminator; the string after it is code, and the
+    // U+2028 inside that string must not make the rest of the input disappear.
+    const source = [
+      PASS_SOURCE,
+      '// note',
+      `const text = 'a${LS}b';`,
+      "import { executeView } from './view-dispatch.js';",
+      'const extra = executeView;',
+      'void extra;',
+    ].join(LF);
+
+    expectFailure(
+      source,
+      "rule 1: runtime import from './view-dispatch.js' is not in the allowed table",
+    );
+  });
+});
+
+describe('the type-only import table stays the approved set (§10.2 rule 1)', () => {
+  it('rejects importing the command-table option types from ./commands.js', () => {
+    expectFailure(
+      [
+        PASS_SOURCE,
+        "import type { CommandOptionsByName, ViewCommandName } from './commands.js';",
+        'type opts = [CommandOptionsByName, ViewCommandName];',
+      ].join('\n'),
+      "rule 1: type-only import from './commands.js' is not in the allowed table",
+    );
+  });
+
+  it('rejects a type-only import of just one of them', () => {
+    expectFailure(
+      [
+        PASS_SOURCE,
+        "import type { CommandOptionsByName } from './commands.js';",
+        'type opts = CommandOptionsByName;',
+      ].join('\n'),
+      "rule 1: type-only import from './commands.js' is not in the allowed table",
+    );
+  });
+});
+
+describe('a prototype name used as a specifier fails closed', () => {
+  it('reports `constructor` and `__proto__` as not in the table instead of throwing', () => {
+    expectFailure(
+      `${PASS_SOURCE}\nimport { serialize } from 'constructor';`,
+      "rule 1: runtime import from 'constructor' is not in the allowed table",
+    );
+    expectFailure(
+      `${PASS_SOURCE}\nimport type { Integration } from '__proto__';`,
+      "rule 1: type-only import from '__proto__' is not in the allowed table",
+    );
+    expectFailure(
+      `${PASS_SOURCE}\nimport { VERSION } from 'toString';`,
+      "rule 1: runtime import from 'toString' is not in the allowed table",
     );
   });
 });
