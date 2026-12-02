@@ -143,14 +143,16 @@ function lex(source: string): LexResult {
       if (ch === '\\') {
         const next = source[index + 1];
         if (next === undefined) return fail('unterminated string literal');
-        if (next === '\r') {
-          // `\` + CRLF is one continuation; `\` + CR alone is one as well.
-          index += source[index + 2] === '\n' ? 4 : 3;
+        // `index` still points at the backslash here, and every advance below is measured from it:
+        // the continuation is exactly `\` + its terminator, so `\` + LF, `\` + CR, `\` + U+2028
+        // and `\` + U+2029 are 2 code units, and `\` + CRLF is 3 (`\`, CR, LF). Nothing after the
+        // continuation is skipped and the continuation contributes no text.
+        if (next === '\r' && source[index + 2] === '\n') {
+          index += 3;
           continue;
         }
         if (isLineTerminator(next)) {
-          // `\` + LF, `\` + U+2028, `\` + U+2029.
-          index += 3;
+          index += 2;
           continue;
         }
         value += source.slice(index, index + 2);

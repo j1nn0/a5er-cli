@@ -577,3 +577,63 @@ describe('a prototype name used as a specifier fails closed', () => {
     );
   });
 });
+
+describe('string line continuations advance by exactly their length (§10.2 item 2)', () => {
+  // Real code points, built from their numbers, so the input never contains the six-character
+  // text `\u2028` and never confuses an escape with a terminator.
+  const LF = String.fromCharCode(0x0a);
+  const CR = String.fromCharCode(0x0d);
+  const CRLF = String.fromCharCode(0x0d, 0x0a);
+  const LS = String.fromCharCode(0x2028);
+  const PS = String.fromCharCode(0x2029);
+
+  const CONTINUATIONS: readonly (readonly [string, string])[] = [
+    ['LF', LF],
+    ['CR', CR],
+    ['CRLF', CRLF],
+    ['U+2028', LS],
+    ['U+2029', PS],
+  ];
+
+  // Node 24 (`new Function`) agrees with every expectation below: a continuation is `\` plus its
+  // terminator (`\`+CRLF counts as one), it contributes no text, and the next character is content.
+
+  for (const [label, terminator] of CONTINUATIONS) {
+    it(`accepts backslash + ${label} immediately before the closing quote`, () => {
+      // The continuation is the last thing in the string: an over-long advance would swallow the
+      // closing quote and leave the input unterminated, so this case fails if the arithmetic is off.
+      expect(checkCliDispatch(`${PASS_SOURCE}\nconst end = 'a\\${terminator}';`)).toEqual([]);
+      expect(checkCliDispatch(`${PASS_SOURCE}\nconst end = "a\\${terminator}";`)).toEqual([]);
+    });
+
+    it(`keeps the character after backslash + ${label} as string content`, () => {
+      // The module specifier is a string token and rule 1 prints its text, so the message is a
+      // direct assertion on what the lexer produced: the `d` after the continuation must survive.
+      const result = check(
+        `${PASS_SOURCE}\nimport { executeView } from './view\\${terminator}dispatch.js';`,
+      );
+      expect(result).toContain(
+        "rule 1: runtime import from './viewdispatch.js' is not in the allowed table",
+      );
+      expect(result).not.toContain('./viewispatch.js');
+    });
+
+    it(`still detects a banned import after backslash + ${label}`, () => {
+      expectFailure(
+        `${PASS_SOURCE}\nconst s = 'a\\${terminator}b';\nimport { executeView } from './view-dispatch.js';`,
+        "rule 1: runtime import from './view-dispatch.js' is not in the allowed table",
+      );
+    });
+  }
+
+  // Raw LF, CR and CRLF stay syntax errors even when they sit right before the closing quote.
+  for (const [label, terminator] of [
+    ['LF', LF],
+    ['CR', CR],
+    ['CRLF', CRLF],
+  ] as const) {
+    it(`still rejects a raw ${label} immediately before the closing quote`, () => {
+      expectFailure(`${PASS_SOURCE}\nconst bad = 'a${terminator}';`, 'unterminated string literal');
+    });
+  }
+});
