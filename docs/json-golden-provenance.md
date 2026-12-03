@@ -34,15 +34,16 @@ preserved (`:615-630`), and a key with no registry entry in a known section is p
 (`:635-639`). A decoded legacy `Index`/`IndexOption` is still parsed (`:640-660`), as is a key whose
 value fails to decode.
 
-Only three fixtures preserve a key line, and each does so for a reason the source shows:
+Only four fixtures preserve a key line, and each does so for a reason the source shows:
 
 | fixture | parsed | preserved | preserved lines |
 |---|---|---|---|
 | `hst-04` | 4 | 2 | l.12 `alert`, l.15 `PName` — inside `[<script>]` and `[[Entity]]` |
 | `txt-04` | 3 | 3 | l.5 `MysteryKey`, l.6 `SecondMystery` (`[Entity]` does not register them) and l.10 `Note` (unknown section) |
 | `txt-07` | 4 | 3 | l.12–14 `PName`/`Field`/`Position` — `[entity]` is a different header from `[Entity]` |
+| `idx-05` | 13 | 2 | l.15 `IndexInfo` inside `[View]`, l.22 `Index` inside `[Subtype]` — neither section registers an index key |
 
-The other 39 preserve nothing. `fmt-02` and `sem-04` write legacy `Index=` keys and still preserve
+The other 43 count-bearing goldens (47 of the 49 carry counts) preserve nothing. `fmt-02` and `sem-04` write legacy `Index=` keys and still preserve
 nothing — the concrete proof that a decoded legacy key is parsed.
 
 **What is *not* derived here:** no nested member of the JSON (object records, `scalars`,
@@ -84,6 +85,11 @@ inline reader tests in `tests/json-source-counts.test.ts`, not by a row above.
 | `hst-02` | `hst-02-binary.ts` | binary | 4096 | failed | — | — | — | — | — | — | E_BINARY_INPUT | §14 row 15, §10.3, E_BINARY_INPUT |
 | `hst-04` | `hst-04-hostile-names.a5er` | utf-8 | 4340 | degraded | 5 | 6 | 19 | 6 | 1 | 1 | S_UNKNOWN_SECTION,S_UNKNOWN_SECTION,S_MALFORMED_LINE,S_UNKNOWN_SECTION | §14 row 15, P3, F6 |
 | `hst-05` | `hst-05-mixed-eol.ts` | utf-8 | 185 | ok | 2 | 4 | 7 | 0 | 1 | 0 | — | §14 row 15, U4, P2 |
+| `idx-02` | `idx-02-format19-legacy-option.a5er` | utf-8 | 551 | degraded | 4 | 15 | 27 | 6 | 2 | 0 | S_LEGACY_KEY,S_LEGACY_KEY,S_LEGACY_KEY,S_LEGACY_KEY,V_INDEX_LEGACY_ONLY,V_INDEX_LEGACY_ONLY | §11.3 idx-02, D-10b, F2, U7, D5, L6, P8 |
+| `idx-03` | `idx-03-canonical-oddities.a5er` | utf-8 | 412 | ok | 2 | 11 | 16 | 2 | 1 | 0 | — | §11.3 idx-03, D-10b, P8, F3 |
+| `idx-04` | `idx-04-legacy-boundary.a5er` | utf-8 | 749 | degraded | 6 | 22 | 41 | 11 | 2 | 0 | S_LEGACY_KEY,S_LEGACY_KEY,S_LEGACY_KEY,S_LEGACY_KEY,S_LEGACY_KEY,V_INDEX_LEGACY_ONLY,V_INDEX_LEGACY_ONLY,V_INDEX_LEGACY_ONLY,V_INDEX_LEGACY_ONLY,V_INDEX_LEGACY_ONLY | §11.3 idx-04, D-10b, F2, U7, D5, L6 |
+| `idx-05` | `idx-05-view-subtype-keys.a5er` | utf-8 | 426 | ok | 4 | 15 | 24 | 4 | 1 | 0 | V_VIEW_COLUMNS_UNKNOWN,S_UNKNOWN_KEY,V_UNSUPPORTED_SUBTYPE_MEMBERSHIP,S_UNKNOWN_KEY | §11.3 idx-05, D-10b, P8, P10, P13, F7, K11 |
+| `idx-06` | `idx-06-hostile-names.a5er` | utf-8 | 9630 | ok | 2 | 26 | 54 | 25 | 1 | 0 | — | §11.3 idx-06, D-10b, P8, F3, F4, F8, L2 |
 | `sem-01` | `sem-01-dangling-refs.a5er` | utf-8 | 462 | degraded | 3 | 14 | 21 | 3 | 1 | 0 | V_DANGLING_ENTITY,V_DANGLING_COLUMN,V_DANGLING_PAGE | §14 row 13, P9, F5 |
 | `sem-02` | `sem-02-page-case.a5er` | utf-8 | 184 | ok | 2 | 4 | 9 | 2 | 1 | 0 | — | P9, F5, U9 |
 | `sem-03` | `sem-03-fields-count-mismatch.a5er` | utf-8 | 674 | degraded | 4 | 19 | 28 | 4 | 1 | 0 | V_FIELD_COUNT_MISMATCH | P9, U8 |
@@ -182,7 +188,8 @@ so the "header before key" precedence and "an empty key name is not a key" are i
 | encodings | `enc-02` (no BOM), `enc-03` (Shift_JIS, 106 B), `enc-04` (undecodable, 39 B), `enc-05` (UTF-16LE + `FF FE`, 130 B), `hst-01` (NUL below the binary threshold), `hst-02` (25 % NUL, 4096 B), `hst-05` (BOM + mixed CRLF/LF/CR) | `source.encoding`, `source.format` |
 | FORMAT gate | `fmt-02` (19), `fmt-03` (absent), `fmt-04` (20, the hole), `fmt-05` (99) | `S_HEADER_UNKNOWN_FORMAT` where the declaration is unknown |
 | page / domain references | `sem-01` (dangling page), `sem-02` (case-insensitive page), `sem-07` (domain + `@INT`) | `V_DANGLING_PAGE`, `schema.pageReferences`, `schema.domainReferences` |
-| counting identities | all 42 count-bearing goldens | `tests/json-source-counts.test.ts` (this document's numbers), `tests/json-goldens.test.ts` (§13 identities) |
+| counting identities | all 47 count-bearing goldens | `tests/json-source-counts.test.ts` (this document's numbers), `tests/json-goldens.test.ts` (§13 identities) |
+| index spellings | `idx-02` (FORMAT:19 legacy + option-only entity), `idx-03` (canonical element counts, empty list, defaulted option), `idx-04` (legacy observed/unrecognised boundary), `idx-05` (index keys in `[View]`/`[Subtype]`), `idx-06` (escapes, RLO/NEL/ZWSP, CJK, 4096-character and repeated names) | `schema.objects[].indexes`, `unsupported`, §11.3's per-fixture tallies |
 
 ## History — what the repository actually evidences
 

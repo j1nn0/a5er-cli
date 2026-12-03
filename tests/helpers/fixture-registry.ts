@@ -1258,6 +1258,237 @@ export const FIXTURES: readonly FixtureSpec[] = [
       parseFacts: [],
     },
   },
+  // ── indexes ───────────────────────────────────────────────────────────────
+  // The D-10b set (`docs/proposals/indexes-command.md` §11.3): five synthetic documents whose bytes
+  // are reproduced from that section's listings. `idx-01` stays inline in `tests/json-indexes-contract
+  // .test.ts` and is deliberately not registered (D-10a was rejected), so no entry here writes both an
+  // `IndexInfo=` and a legacy `Index=`/`IndexOption=` line in one file.
+  {
+    id: 'idx-02',
+    file: 'idx-02-format19-legacy-option.a5er',
+    fixtureClass: 'synthetic',
+    purpose:
+      'FORMAT:19 legacy Index plus an IndexOption, an option-only entity and an out-of-range legacy flag.',
+    specRefs: ['§11.3 idx-02', 'D-10b', 'F2', 'U7', 'D5', 'L6', 'P8'],
+    stage: 4,
+    expectation: {
+      status: 'degraded',
+      exitCode: 0,
+      // Every legacy line is reported once; `IndexOption` is legacy data too (U7). The two
+      // `ent_b`-free entities are each legacy-only (§6: 旧 `Index` is the only index source there).
+      codes: [
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'V_INDEX_LEGACY_ONLY',
+        'V_INDEX_LEGACY_ONLY',
+      ],
+      counts: {
+        sections: { total: 4, parsed: 4, preservedRaw: 0 },
+        keys: { total: 15, parsed: 15, preservedRaw: 0 },
+      },
+      spans: [
+        { sectionIndex: 2, startLine: 10, endLine: 10, keyLine: 10 },
+        { sectionIndex: 2, startLine: 11, endLine: 11, keyLine: 11 },
+        { sectionIndex: 3, startLine: 18, endLine: 18, keyLine: 18 },
+        { sectionIndex: 4, startLine: 26, endLine: 26, keyLine: 26 },
+      ],
+      sourceFacts: [
+        { path: 'header.format', equals: 19 },
+        { path: 'encoding.bom', equals: true },
+        { path: 'encoding.declared', equals: 'UTF8' },
+        { path: 'entity.count', equals: 3 },
+        { path: 'page.count', equals: 1 },
+        { path: 'field.count', equals: 4 },
+        { path: 'line.10.key', equals: 'Index' },
+        { path: 'line.11.key', equals: 'IndexOption' },
+        { path: 'line.16.key', equals: 'PName' },
+        { path: 'line.18.key', equals: 'IndexOption' },
+        { path: 'text.contains', equals: 'Index=ix1=0,c1' },
+        { path: 'text.contains', equals: 'Index=ix3=7,a,b' },
+      ],
+      parseFacts: [],
+    },
+  },
+  {
+    id: 'idx-03',
+    file: 'idx-03-canonical-oddities.a5er',
+    fixtureClass: 'synthetic',
+    purpose:
+      'FORMAT:21 IndexInfo oddities: short and long element counts, an empty column list and a defaulted option.',
+    specRefs: ['§11.3 idx-03', 'D-10b', 'P8', 'F3'],
+    stage: 4,
+    expectation: {
+      status: 'ok',
+      exitCode: 0,
+      // Every shape here is inside the documented four elements or a tail the format allows, so
+      // §11 defines no code for it and none is invented.
+      codes: [],
+      counts: {
+        sections: { total: 2, parsed: 2, preservedRaw: 0 },
+        keys: { total: 11, parsed: 11, preservedRaw: 0 },
+      },
+      spans: [
+        { sectionIndex: 2, startLine: 10, endLine: 10, keyLine: 10 },
+        { sectionIndex: 2, startLine: 11, endLine: 11, keyLine: 11 },
+        { sectionIndex: 2, startLine: 12, endLine: 12, keyLine: 12 },
+        { sectionIndex: 2, startLine: 13, endLine: 13, keyLine: 13 },
+        { sectionIndex: 2, startLine: 14, endLine: 14, keyLine: 14 },
+        { sectionIndex: 2, startLine: 15, endLine: 15, keyLine: 15 },
+      ],
+      sourceFacts: [
+        { path: 'header.format', equals: 21 },
+        { path: 'encoding.bom', equals: true },
+        { path: 'entity.count', equals: 1 },
+        { path: 'page.count', equals: 1 },
+        { path: 'field.count', equals: 2 },
+        // The two documented oddities: a written empty list and a list of two quoted names, one of
+        // them padded (`c1, c2` is one element, split into `c1` and ` c2`).
+        { path: 'index.1.4.columns', equals: '' },
+        { path: 'index.1.6.columns', equals: 'c1, c2' },
+        { path: 'line.10.key', equals: 'IndexInfo' },
+        { path: 'line.15.key', equals: 'IndexInfo' },
+        { path: 'text.contains', equals: 'IndexInfo="ix_five",1,"c1","","extra"' },
+      ],
+      parseFacts: [],
+    },
+  },
+  {
+    id: 'idx-04',
+    file: 'idx-04-legacy-boundary.a5er',
+    fixtureClass: 'synthetic',
+    purpose:
+      'FORMAT:19 legacy Index across the observed/unrecognised boundary: empty name, empty flag, no payload.',
+    specRefs: ['§11.3 idx-04', 'D-10b', 'F2', 'U7', 'D5', 'L6'],
+    stage: 4,
+    expectation: {
+      status: 'degraded',
+      exitCode: 0,
+      // One pair per entity: the legacy line is reported, and so is the fact that it is the only
+      // index source. `Index==0,a` is unrecognised, so its payload survives as evidence, not data.
+      codes: [
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'V_INDEX_LEGACY_ONLY',
+        'V_INDEX_LEGACY_ONLY',
+        'V_INDEX_LEGACY_ONLY',
+        'V_INDEX_LEGACY_ONLY',
+        'V_INDEX_LEGACY_ONLY',
+      ],
+      counts: {
+        sections: { total: 6, parsed: 6, preservedRaw: 0 },
+        keys: { total: 22, parsed: 22, preservedRaw: 0 },
+      },
+      spans: [
+        { sectionIndex: 2, startLine: 12, endLine: 12, keyLine: 12 },
+        { sectionIndex: 3, startLine: 19, endLine: 19, keyLine: 19 },
+        { sectionIndex: 4, startLine: 26, endLine: 26, keyLine: 26 },
+        { sectionIndex: 5, startLine: 33, endLine: 33, keyLine: 33 },
+        { sectionIndex: 6, startLine: 40, endLine: 40, keyLine: 40 },
+      ],
+      sourceFacts: [
+        { path: 'header.format', equals: 19 },
+        { path: 'encoding.bom', equals: true },
+        { path: 'encoding.declared', equals: 'UTF8' },
+        { path: 'entity.count', equals: 5 },
+        { path: 'page.count', equals: 1 },
+        { path: 'field.count', equals: 6 },
+        { path: 'line.12.key', equals: 'Index' },
+        { path: 'line.33.key', equals: 'Index' },
+        { path: 'text.contains', equals: 'Index=ix=,a' },
+        { path: 'text.contains', equals: 'Index==0,a' },
+      ],
+      parseFacts: [],
+    },
+  },
+  {
+    id: 'idx-05',
+    file: 'idx-05-view-subtype-keys.a5er',
+    fixtureClass: 'synthetic',
+    purpose:
+      'Index keys written outside [Entity]: a [View] IndexInfo and a [Subtype] Index, both preserved as unknown-key evidence.',
+    specRefs: ['§11.3 idx-05', 'D-10b', 'P8', 'P10', 'P13', 'F7', 'K11'],
+    stage: 4,
+    expectation: {
+      status: 'ok',
+      exitCode: 0,
+      // One info per unknown key, one per view without stored columns and one per subtype whose
+      // membership the format does not record; none of them is an error.
+      codes: [
+        'S_UNKNOWN_KEY',
+        'S_UNKNOWN_KEY',
+        'V_UNSUPPORTED_SUBTYPE_MEMBERSHIP',
+        'V_VIEW_COLUMNS_UNKNOWN',
+      ],
+      counts: {
+        sections: { total: 4, parsed: 4, preservedRaw: 0 },
+        keys: { total: 15, parsed: 13, preservedRaw: 2 },
+      },
+      spans: [
+        { sectionIndex: 2, startLine: 9, endLine: 9, keyLine: 9 },
+        { sectionIndex: 3, startLine: 15, endLine: 15, keyLine: 15 },
+        { sectionIndex: 4, startLine: 18, endLine: 18, keyLine: 18 },
+        { sectionIndex: 4, startLine: 22, endLine: 22, keyLine: 22 },
+      ],
+      sourceFacts: [
+        { path: 'header.format', equals: 21 },
+        { path: 'encoding.bom', equals: true },
+        { path: 'entity.count', equals: 1 },
+        { path: 'view.count', equals: 1 },
+        { path: 'page.count', equals: 1 },
+        { path: 'field.count', equals: 1 },
+        { path: 'section.3.header', equals: '[View]' },
+        { path: 'section.4.header', equals: '[Subtype]' },
+        { path: 'line.15.key', equals: 'IndexInfo' },
+        { path: 'line.22.key', equals: 'Index' },
+        { path: 'text.contains', equals: 'IndexInfo="v_ix",0,"c1","OPT"' },
+      ],
+      parseFacts: [],
+    },
+  },
+  {
+    id: 'idx-06',
+    file: 'idx-06-hostile-names.a5er',
+    fixtureClass: 'synthetic',
+    purpose:
+      'Hostile index and column names: escapes, RLO/NEL/ZWSP, CJK, a 4096-character name and a repeated ` pad ` name.',
+    specRefs: ['§11.3 idx-06', 'D-10b', 'P8', 'F3', 'F4', 'F8', 'L2'],
+    stage: 4,
+    expectation: {
+      status: 'ok',
+      exitCode: 0,
+      codes: [],
+      counts: {
+        sections: { total: 2, parsed: 2, preservedRaw: 0 },
+        keys: { total: 26, parsed: 26, preservedRaw: 0 },
+      },
+      spans: [
+        { sectionIndex: 2, startLine: 38, endLine: 38, keyLine: 38 },
+        { sectionIndex: 2, startLine: 48, endLine: 48, keyLine: 48 },
+        { sectionIndex: 2, startLine: 50, endLine: 50, keyLine: 50 },
+        { sectionIndex: 2, startLine: 54, endLine: 54, keyLine: 54 },
+      ],
+      sourceFacts: [
+        { path: 'header.format', equals: 21 },
+        { path: 'encoding.bom', equals: true },
+        { path: 'entity.count', equals: 1 },
+        { path: 'page.count', equals: 1 },
+        { path: 'field.count', equals: 15 },
+        { path: 'escape.sequences', equals: '\\Q,\\\\,\\q,\\t,\\n' },
+        { path: 'line.38.key', equals: 'IndexInfo' },
+        { path: 'line.52.key', equals: 'IndexInfo' },
+        { path: 'line.54.key', equals: 'Position' },
+        { path: 'index.1.7.columns', equals: 'n'.repeat(4096) },
+        { path: 'text.contains', equals: '名前カラム' },
+        { path: 'text.contains', equals: 'nxln' },
+      ],
+      parseFacts: [],
+    },
+  },
   {
     id: 'hst-01',
     file: 'hst-01-nul-inside-text.a5er',

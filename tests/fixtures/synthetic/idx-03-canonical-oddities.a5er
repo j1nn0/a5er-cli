@@ -1,0 +1,16 @@
+﻿# A5:ER FORMAT:21
+
+[Manager]
+PageInfo="Main",3,"A4Landscape","$FFFFFF"
+
+[Entity]
+PName="t_odd"
+Field="col one","c1","Integer","NOT NULL",0,"","",$FFFFFFFF,""
+Field="col two","c2","Integer","NOT NULL",1,"","",$FFFFFFFF,""
+IndexInfo="ix_two",1
+IndexInfo="ix_five",1,"c1","","extra"
+IndexInfo="ix"
+IndexInfo="ix_empty",0,"",""
+IndexInfo="ix_noopt",1,"c1"
+IndexInfo="ix_space",1,"c1, c2",""
+Position="Main",10,10

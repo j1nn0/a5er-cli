@@ -170,6 +170,11 @@ tmp/
 !tests/fixtures/synthetic/fmt-05-format99.a5er
 !tests/fixtures/synthetic/hst-01-nul-inside-text.a5er
 !tests/fixtures/synthetic/hst-04-hostile-names.a5er
+!tests/fixtures/synthetic/idx-02-format19-legacy-option.a5er
+!tests/fixtures/synthetic/idx-03-canonical-oddities.a5er
+!tests/fixtures/synthetic/idx-04-legacy-boundary.a5er
+!tests/fixtures/synthetic/idx-05-view-subtype-keys.a5er
+!tests/fixtures/synthetic/idx-06-hostile-names.a5er
 !tests/fixtures/synthetic/sem-01-dangling-refs.a5er
 !tests/fixtures/synthetic/sem-02-page-case.a5er
 !tests/fixtures/synthetic/sem-03-fields-count-mismatch.a5er

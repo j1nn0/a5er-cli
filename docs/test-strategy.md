@@ -76,7 +76,7 @@ else:
 *.a5er
 !tests/fixtures/synthetic/fmt-01-baseline.a5er
 !tests/fixtures/synthetic/enc-02-no-bom.a5er
-# ... one line for each of the 39 synthetic catalog entries
+# ... one line for each of the 44 synthetic catalog entries
 ```
 
 Rationale, in order of weight:
@@ -410,8 +410,8 @@ v1 — it is reported, because a percentage would let an untested branch hide be
 | G-6 | No snapshot auto-update and no committed `.snap` files | guard test asserting no `__snapshots__` directory exists |
 | G-7 | Immutability holds for every command | `imm-01` |
 | G-8 | Fixture integrity: every catalog ID exists, is tracked, and is not ignored | `catalog.test.ts` runs `git ls-files` and `git check-ignore --no-index` |
-| G-9 | Policy: the tracked `.a5er` set equals the catalog's synthetic fixtures (exactly 39 today); any other tracked `.a5er` fails | `catalog.test.ts` compares `git ls-files '*.a5er'` with the registry and checks the `.gitignore` allowlist with `git check-ignore --no-index`; CI may run the same `ls-files` comparison |
-| G-10 | **`inspect` and `validate` stay byte-identical** to the baseline: 44 fixtures × 2 commands, stdout and stderr compared as raw UTF-8 bytes against expectations built from the committed goldens and the fixture's diagnostics — never from `serialize()` | `cli-byte-regression.test.ts` (88 runs); the goldens themselves are unchanged, and `git diff` shows nothing under `tests/fixtures/` |
+| G-9 | Policy: the tracked `.a5er` set equals the catalog's synthetic fixtures (exactly 44 today); any other tracked `.a5er` fails | `catalog.test.ts` compares `git ls-files '*.a5er'` with the registry and checks the `.gitignore` allowlist with `git check-ignore --no-index`; CI may run the same `ls-files` comparison |
+| G-10 | **`inspect` and `validate` stay byte-identical** to the baseline: 49 fixtures × 2 commands, stdout and stderr compared as raw UTF-8 bytes against expectations built from the committed goldens and the fixture's diagnostics — never from `serialize()` | `cli-byte-regression.test.ts` (98 runs); the 44 pre-existing fixtures' goldens are unchanged — WU-3 only adds five (T-42, D-10c) — and `git diff` shows nothing under `tests/fixtures/` for them |
 | G-11 | The **admission gate** is wired at both points and its refusal is a contract: one `E_LIMIT_BUDGET` with exact `counter`/`observed`/`ceiling`, the limits the read applied, no `scan`/`classification`/`semantics`, `unsupported` `[]`, `limits.truncated` `false`, and exit `1` for `inspect`, `validate` and `tables`. The pre-scan gate counts `entityFieldOccurrences` and `contentLineOccurrences` from the decoded text and refuses before `scanSource()` runs; the post-scan gate compares Σ`L²` and the composed bound as before. What stdout carries follows the command's format, and only two of the three forms are JSON: `inspect`/`validate` emit their envelope with `schema` `null`, `tables --format json` the tables document with `result` `null`, and `tables` text the text failure framing with no table header (`architecture.md` §10.5). Also: a read that already failed keeps its own fatal and is never measured; `ResourceMeasureError`/`ResourceAdmissionError` stay internal (`tables` Phase A still `70`); a document exactly at a ceiling is admitted and one past it is refused; the pre-scan gate reports the `Field` count before the content count | `pipeline-admission.test.ts` (the wiring of both gates, the per-profile decisions, the refusal per format, the fatal line, the pre-scan counters and their order, a delegating `scanSource` wrapper proving zero scan calls on a pre-scan refusal and one on an admitted document, `tables` end to end through `runTablesCommand`, internal errors, admitted-document equality with the pre-gate composition); `budget-admission.test.ts` (the decision itself, over hand-built measures and hand-built shapes) |
 
 G-4 and G-5 are guard tests, not lint rules, because no linter is decided in
@@ -420,7 +420,7 @@ the guard tests are deleted (TBD-T2).
 
 ### 10.1 The admission gates (U5-ADMIT1, U5-ADMIT2)
 
-The eight ceilings (`architecture.md` §10.5) are far above every fixture — the 39 synthetic fixtures
+The eight ceilings (`architecture.md` §10.5) are far above every fixture — the 44 synthetic fixtures
 measure at most Σ`L²` **277**, composed columns **2** and relation columns **5**, and none is
 refused — so no committed document can reach one under the default limits, and none may be grown
 towards one. Reaching the envelope Σ`L²` ceiling (134,217,728) would take a single relation value of
@@ -502,8 +502,9 @@ The gates are tested in four layers besides that measurement layer.
    pin can and cannot show.** The 277 / 2 / 5 triple is a recorded constant, not recomputed per run,
    so it proves headroom against the recorded maxima only; the ceilings' headroom on the corpus is
    evidenced by the 156/156 comparison below, not by a maxima assertion.
-3. **The corpus** — the gate is invisible where it must be. G-10's in-repo fence covers the 88
-   `inspect`/`validate` runs. The recorded extension is 39 synthetic fixtures × 4 command forms
+3. **The corpus** — the gate is invisible where it must be. G-10's in-repo fence covers the 98
+   `inspect`/`validate` runs. The recorded extension at the pre-gate build was 39 synthetic fixtures
+   × 4 command forms
    (`inspect`, `validate`, `tables`, `tables --format json`), compared with a base build on stdout
    bytes, stderr bytes and exit code — **156 of 156 identical** against the pre-gate build at base
    commit `1c6a4320` for U5-ADMIT1, **156 of 156** again against base `251ec00` for the pre-scan gate,
@@ -577,7 +578,7 @@ Jobs already exist in `.github/workflows/ci.yml`; this table names the suites th
 | `test` | ubuntu, node 24 + 26 | `pnpm test` (`vitest run`) | All levels; ~60 s budget |
 | `test-windows` | windows, node 24 | `vitest run immutability fixtures` | Line endings, mtime granularity, path handling |
 | `build` | ubuntu, node 24 | `pnpm build` | Proves the package compiles as ESM |
-| `fixture-policy` | ubuntu | `git ls-files '*.a5er'` must equal the 39 catalogued synthetic paths exactly; `git check-ignore --no-index` must report every one of them as not ignored and an unregistered `.a5er` as ignored | Guards the confidentiality rule (G-8, G-9) |
+| `fixture-policy` | ubuntu | `git ls-files '*.a5er'` must equal the 44 catalogued synthetic paths exactly; `git check-ignore --no-index` must report every one of them as not ignored and an unregistered `.a5er` as ignored | Guards the confidentiality rule (G-8, G-9) |
 | `no-update` | ubuntu | `git diff --exit-code` after `vitest run` | Fails if anything rewrote an expected file |
 
 Node 24 is the floor (`architecture.md` §15 and `engines` in `package.json`); node 26 is included

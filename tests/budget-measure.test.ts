@@ -917,8 +917,8 @@ describe('measure — the relation-column count (E)', () => {
 // ── every committed synthetic fixture ──────────────────────────────────────
 
 describe('measure — the committed synthetic fixtures', () => {
-  it('has all 39 synthetic fixtures to measure', () => {
-    expect(SYNTHETIC).toHaveLength(39);
+  it('has all 44 synthetic fixtures to measure', () => {
+    expect(SYNTHETIC).toHaveLength(44);
   });
 
   it('reuses the accounting object and keeps every counter a non-negative safe integer', () => {

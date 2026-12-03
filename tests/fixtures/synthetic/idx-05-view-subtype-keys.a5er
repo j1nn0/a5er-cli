@@ -1,0 +1,24 @@
+﻿# A5:ER FORMAT:21
+
+[Manager]
+PageInfo="Main",3,"A4Landscape","$FFFFFF"
+
+[Entity]
+PName="t_real"
+Field="col one","c1","Integer","NOT NULL",0,"","",$FFFFFFFF,""
+IndexInfo="t_real_ix",1,"c1","OPT"
+Position="Main",10,10
+
+[View]
+PName="v_idx"
+Query="SELECT c1 FROM t_real"
+IndexInfo="v_ix",0,"c1","OPT"
+Position="Main",20,20
+
+[Subtype]
+PName="s_idx"
+SharedMode=0
+CompleteCategory=0
+Index=s_ix=0,c1
+Position="Main",30,30
+ZOrder=1

@@ -116,6 +116,44 @@ export const TABLE_EXPECTATIONS: Readonly<Record<string, ExpectedFixture>> = {
     rows: [row(2, 5, 'entity', 'mixed_eol', null, 1, 0, 1, null)],
     subtypes: [],
   },
+  // The five D-10b fixtures, derived line by line from their own text: `LINE` is the last `PName`
+  // line (`idx-02`/`idx-04` count two comment lines before `PageInfo`, so their sections start
+  // two lines later than the others), `DECLARED` is the number of `Field` lines, `COMMON` is `0`
+  // because none of them writes a `[Manager] CommonField`, and `idx-05`'s view names its columns
+  // from its `Query` (it declares no `LNameByComment`) while its `[Subtype]` is a citation only.
+  'idx-02': {
+    rows: [
+      row(2, 8, 'entity', 'ent_a', null, 1, 0, 1, null),
+      row(3, 16, 'entity', 'ent_b', null, 1, 0, 1, null),
+      row(4, 23, 'entity', 'ent_c', null, 2, 0, 2, null),
+    ],
+    subtypes: [],
+  },
+  'idx-03': {
+    rows: [row(2, 7, 'entity', 't_odd', null, 2, 0, 2, null)],
+    subtypes: [],
+  },
+  'idx-04': {
+    rows: [
+      row(2, 8, 'entity', 'ent_1', null, 2, 0, 2, null),
+      row(3, 17, 'entity', 'ent_2', null, 1, 0, 1, null),
+      row(4, 24, 'entity', 'ent_3', null, 1, 0, 1, null),
+      row(5, 31, 'entity', 'ent_4', null, 1, 0, 1, null),
+      row(6, 38, 'entity', 'ent_5', null, 1, 0, 1, null),
+    ],
+    subtypes: [],
+  },
+  'idx-05': {
+    rows: [
+      row(2, 7, 'entity', 't_real', null, 1, 0, 1, null),
+      row(3, 13, 'view', 'v_idx', null, null, null, null, 'view-columns-not-stored'),
+    ],
+    subtypes: [4],
+  },
+  'idx-06': {
+    rows: [row(2, 7, 'entity', 't_hostile', null, 15, 0, 15, null)],
+    subtypes: [],
+  },
   'sem-01': {
     rows: [row(2, 7, 'entity', 'orders', null, 2, 0, 2, null)],
     subtypes: [],

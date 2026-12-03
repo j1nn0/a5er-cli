@@ -33,8 +33,8 @@ import { BYTES_DIR, GENERATED_DIR, SYNTHETIC_DIR } from './helpers/stage.js';
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ARCHITECTURE = fileURLToPath(new URL('../docs/architecture.md', import.meta.url));
 
-/** §4 of the test strategy: 51 catalog rows, one entry each. */
-const CATALOG_SIZE = 51;
+/** §4 of the test strategy: 56 catalog rows, one entry each. */
+const CATALOG_SIZE = 56;
 
 /** One row of the §11 diagnostic table: one or more codes sharing a severity. */
 interface TaxonomyRow {

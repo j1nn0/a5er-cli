@@ -97,6 +97,64 @@ const GOLDEN_IDS: readonly string[] = readdirSync(GOLDEN_DIR)
   .map((name) => name.replace('.expected.json', ''))
   .sort();
 
+/**
+ * The 44 fixtures that predate WU-3 (`docs/proposals/indexes-command.md` §13.1 D-10c).
+ *
+ * Every literal in this file that was measured before the five `idx-*` fixtures existed is
+ * evaluated over **this** subset, unchanged in value. Registering a fixture therefore cannot move
+ * a pre-existing number without failing a named assertion, and the new fixtures' own contribution
+ * is a second, separately derived set of literals below.
+ */
+const ORIGINAL_CORPUS: readonly string[] = [
+  'enc-02',
+  'enc-03',
+  'enc-04',
+  'enc-05',
+  'fmt-01',
+  'fmt-02',
+  'fmt-03',
+  'fmt-04',
+  'fmt-05',
+  'hst-01',
+  'hst-02',
+  'hst-04',
+  'hst-05',
+  'sem-01',
+  'sem-02',
+  'sem-03',
+  'sem-04',
+  'sem-05',
+  'sem-06',
+  'sem-07',
+  'sem-08',
+  'sem-09',
+  'sem-10',
+  'sem-11',
+  'txt-01',
+  'txt-02',
+  'txt-03',
+  'txt-04',
+  'txt-05',
+  'txt-06',
+  'txt-07',
+  'txt-08',
+  'txt-09',
+  'val-01',
+  'val-02',
+  'val-03',
+  'val-04',
+  'val-05',
+  'val-06',
+  'val-07',
+  'val-08',
+  'val-09',
+  'val-10',
+  'val-11',
+];
+
+/** The five fixtures WU-3 registers (§11.3, D-10b), each derived from its own text. */
+const NEW_CORPUS: readonly string[] = ['idx-02', 'idx-03', 'idx-04', 'idx-05', 'idx-06'];
+
 /** A JSON object, as read from a golden: structural narrowing only, no envelope import. */
 type Node = Record<string, unknown>;
 
@@ -712,9 +770,9 @@ interface Audited {
   readonly counts: SourceCounts;
   readonly audit: Audit;
 }
-function auditAll(): readonly Audited[] {
+function auditAll(ids: readonly string[] = GOLDEN_IDS): readonly Audited[] {
   const audited: Audited[] = [];
-  for (const id of GOLDEN_IDS) {
+  for (const id of ids) {
     const golden = readGolden(id);
     if (golden['completeness'] === null) continue;
     const text = textOf(id);
@@ -726,10 +784,17 @@ function auditAll(): readonly Audited[] {
 }
 
 describe('json provenance — every raw/span pair comes from its own line (stage 6-C unit 2)', () => {
-  it('audits all 44 goldens: 42 schema-bearing, 2 with no schema', () => {
+  it('audits all 49 goldens: 47 schema-bearing, 2 with no schema', () => {
+    // D-10c keeps the original corpus visible: 42 of the 44 fixtures that predate WU-3 project a
+    // schema, all five `idx-*` fixtures do, and the two fatal reads never can.
+    const originalBearing = ORIGINAL_CORPUS.filter((id) => readGolden(id)['schema'] !== null);
+    const newBearing = NEW_CORPUS.filter((id) => readGolden(id)['schema'] !== null);
     const schemaBearing = GOLDEN_IDS.filter((id) => readGolden(id)['schema'] !== null);
     const fatal = GOLDEN_IDS.filter((id) => readGolden(id)['schema'] === null);
-    expect(schemaBearing).toHaveLength(42);
+    expect(originalBearing).toHaveLength(42);
+    expect(newBearing).toHaveLength(5);
+    expect(schemaBearing).toHaveLength(47);
+    expect(schemaBearing).toEqual([...originalBearing, ...newBearing].sort());
     expect(fatal).toEqual(['enc-04', 'hst-02']);
     // The fatal ones contribute no raw record at all — never a fabricated one.
     for (const id of fatal) {
@@ -742,51 +807,85 @@ describe('json provenance — every raw/span pair comes from its own line (stage
     const audited = auditAll();
     const violations = audited.flatMap((entry) => entry.audit.violations);
     expect(violations).toEqual([]);
-    expect(audited).toHaveLength(42);
+    expect(audited).toHaveLength(47);
   });
-  it('pins the population and the slice-class distribution', () => {
+  it('pins the population and the slice-class distribution of the original 44 and the five new', () => {
+    // D-10c: the two corpora are evaluated separately and reconciled. The original 44 keep the
+    // values measured before WU-3; the five `idx-*` fixtures add a second, independently derived
+    // set (§11.3's per-fixture tallies: 76+52+113+47+203 declared, 7+6+11+3+16 defaulted,
+    // 3+1+5+1+1 inferred, 3+1+5+3+1 positions, 4+1+5+3+1 resolved page references, and
+    // 13 positions × 3 elements + 5 pages × 4 elements of `rawElements`).
+    const original = auditAll(ORIGINAL_CORPUS);
+    const added = auditAll(NEW_CORPUS);
     const audited = auditAll();
-    const sum = (pick: (tallies: Tallies) => number): number =>
-      audited.reduce((total, entry) => total + pick(entry.audit.tallies), 0);
+    // 44 ids, two of them fatal reads without a `schema`, so 42 audits and five.
+    expect(ORIGINAL_CORPUS).toHaveLength(44);
+    expect(original).toHaveLength(42);
+    expect(NEW_CORPUS).toHaveLength(5);
+    expect(added).toHaveLength(5);
+    // The two sets are disjoint and their union is the committed-byte set, so the sum below is a
+    // partition and not an overlapping total.
+    expect(ORIGINAL_CORPUS.filter((id) => NEW_CORPUS.includes(id))).toEqual([]);
+    expect([...ORIGINAL_CORPUS, ...NEW_CORPUS].sort()).toEqual([...GOLDEN_IDS]);
+    const sumOf = (entries: readonly Audited[], pick: (tallies: Tallies) => number): number =>
+      entries.reduce((total, entry) => total + pick(entry.audit.tallies), 0);
+    const sum = (pick: (tallies: Tallies) => number): number => sumOf(audited, pick);
+    const each = (pick: (tallies: Tallies) => number): readonly [number, number] => [
+      sumOf(original, pick),
+      sumOf(added, pick),
+    ];
+
     // The headline population: every record that carries a `raw` member and a `span` member.
-    // 1380 of them are declared (non-empty raw, a line) and 65 are `raw: ''` with `span: null`.
-    expect(sum((tallies) => tallies.declared)).toBe(1380);
-    expect(sum((tallies) => tallies.defaulted)).toBe(65);
-    expect(sum((tallies) => tallies.declared + tallies.defaulted)).toBe(1445);
-    // Synthesised facts: no span, no raw, inputs cited.
-    expect(sum((tallies) => tallies.inferred)).toBe(40);
-    expect(sum((tallies) => tallies.keyRaw)).toBe(144);
-    // 391 element records across 103 parents (positions 215, pages 164, domains 4, commonFields 8):
-    // every one of them is element *i* of its parent's line, interpreted per §7.1.
-    expect(sum((tallies) => tallies.rawElements)).toBe(391);
-    // Page references: 56 resolved, 3 dangling, 1 ambiguous — the whole 60.
-    expect(sum((tallies) => tallies.resolvedPageRefs)).toBe(56);
-    expect(sum((tallies) => tallies.danglingPageRefs)).toBe(3);
-    expect(sum((tallies) => tallies.ambiguousPageRefs)).toBe(1);
+    // 1380 + 491 are declared (non-empty raw, a line) and 65 + 43 are `raw: ''` with `span: null`.
+    expect(each((tallies) => tallies.declared)).toEqual([1380, 491]);
+    expect(each((tallies) => tallies.defaulted)).toEqual([65, 43]);
+    expect(each((tallies) => tallies.declared + tallies.defaulted)).toEqual([1445, 534]);
+    // Synthesised facts: no span, no raw, inputs cited — one per `[Entity]` of the new fixtures.
+    expect(each((tallies) => tallies.inferred)).toEqual([40, 11]);
+    expect(each((tallies) => tallies.keyRaw)).toEqual([144, 17]);
+    // 391 + 59 element records across 103 + 23 parents (13 object positions at three elements
+    // each and five `PageInfo` at four): every one is element *i* of its parent's line (§7.1).
+    expect(each((tallies) => tallies.rawElements)).toEqual([391, 59]);
+    // Page references: 56 + 13 resolved, 3 dangling, 1 ambiguous — the whole 60 + 13.
+    expect(each((tallies) => tallies.resolvedPageRefs)).toEqual([56, 13]);
+    expect(each((tallies) => tallies.danglingPageRefs)).toEqual([3, 0]);
+    expect(each((tallies) => tallies.ambiguousPageRefs)).toEqual([1, 0]);
     // Domains: one system reference; a user-domain reference exists only in inline tests.
-    expect(sum((tallies) => tallies.systemDomainRefs)).toBe(1);
-    expect(sum((tallies) => tallies.userDomainRefs)).toBe(0);
+    expect(each((tallies) => tallies.systemDomainRefs)).toEqual([1, 0]);
+    expect(each((tallies) => tallies.userDomainRefs)).toEqual([0, 0]);
     // The seven classes, in the documented precedence.
-    const classes = {
-      A: sum((tallies) => tallies.classes.A),
-      B: sum((tallies) => tallies.classes.B),
-      C: sum((tallies) => tallies.classes.C),
-      D: sum((tallies) => tallies.classes.D),
-      E: sum((tallies) => tallies.classes.E),
-      F: sum((tallies) => tallies.classes.F),
-      G: sum((tallies) => tallies.classes.G),
-    };
-    expect(classes).toEqual({
-      A: 16,
-      B: 462,
-      C: 879,
-      D: 8,
-      E: 10,
-      F: 4,
-      G: 1,
+    const classesOf = (entries: readonly Audited[]): Record<RawClass, number> => ({
+      A: sumOf(entries, (tallies) => tallies.classes.A),
+      B: sumOf(entries, (tallies) => tallies.classes.B),
+      C: sumOf(entries, (tallies) => tallies.classes.C),
+      D: sumOf(entries, (tallies) => tallies.classes.D),
+      E: sumOf(entries, (tallies) => tallies.classes.E),
+      F: sumOf(entries, (tallies) => tallies.classes.F),
+      G: sumOf(entries, (tallies) => tallies.classes.G),
     });
-    // Every declared record is in exactly one class, so the classes partition the declared set.
-    expect(Object.values(classes).reduce((total, count) => total + count, 0)).toBe(1380);
+    const originalClasses = classesOf(original);
+    const newClasses = classesOf(added);
+    expect(originalClasses).toEqual({ A: 16, B: 462, C: 879, D: 8, E: 10, F: 4, G: 1 });
+    expect(newClasses).toEqual({ A: 3, B: 113, C: 350, D: 0, E: 18, F: 7, G: 0 });
+    expect(classesOf(audited)).toEqual({ A: 19, B: 575, C: 1229, D: 8, E: 28, F: 11, G: 1 });
+    // Every declared record is in exactly one class, so the classes partition the declared set,
+    // and the partition of the whole corpus is the sum of the two parts.
+    for (const [entries, declared] of [
+      [original, 1380],
+      [added, 491],
+      [audited, 1871],
+    ] as const) {
+      expect(
+        Object.values(classesOf(entries)).reduce((total, count) => total + count, 0),
+        String(declared),
+      ).toBe(declared);
+    }
+    expect(sum((tallies) => tallies.declared)).toBe(1380 + 491);
+    expect(sum((tallies) => tallies.defaulted)).toBe(65 + 43);
+    expect(sum((tallies) => tallies.inferred)).toBe(40 + 11);
+    expect(sum((tallies) => tallies.keyRaw)).toBe(144 + 17);
+    expect(sum((tallies) => tallies.rawElements)).toBe(391 + 59);
+    expect(sum((tallies) => tallies.resolvedPageRefs)).toBe(56 + 13);
   });
   it('confines the multi-line spans to the four unknown-section diagnostics', () => {
     const audited = auditAll();
@@ -858,9 +957,12 @@ describe('json provenance — every raw/span pair comes from its own line (stage
         }
       }
     }
-    // 53 object positions (the other 7 are relations with their own geometry).
-    expect(positions).toBe(53);
+    // 53 + 13 object positions (the other 7 are relations with their own geometry), the five
+    // `idx-*` fixtures contributing 3 + 1 + 5 + 3 + 1 from §11.3's listings.
+    expect(positions).toBe(66);
     // Only these positions can distinguish x from y; the rest are same-token and unobservable.
+    // Every one of the 13 new object positions writes the same token twice (`10,10`, `20,20`, …),
+    // so registering them cannot move this number: it stays the original 16.
     expect(distinct).toBe(16);
     // Every coordinate in the corpus decodes, so the `null` arm above is measured, not assumed.
     expect(undecoded).toBe(0);
@@ -909,11 +1011,14 @@ describe('json provenance — every raw/span pair comes from its own line (stage
     if (fmt01 === undefined) throw new Error('fmt-01 is missing');
     expect(fmt01.audit.tallies.maxClaims).toBe(11);
     expect(fmt01.audit.tallies.sharedLines).toBeGreaterThan(0);
-    // 254 lines in the corpus are claimed by more than one record, and every one is a key line.
-    expect(audited.reduce((total, entry) => total + entry.audit.tallies.sharedLines, 0)).toBe(254);
+    // 254 lines of the original corpus are claimed by more than one record, and every one is a
+    // key line. The five new fixtures add 81 (their `Field`/`IndexInfo`/`Index`/`Position` lines,
+    // counted from their own text), for 335 in total.
+    expect(audited.reduce((total, entry) => total + entry.audit.tallies.sharedLines, 0)).toBe(335);
     // Every claim outside a key line is evidence: six section headers (`hst-04` ×3, `txt-04`,
-    // `txt-07`, and `sem-05`'s subtype header) and the two raw lines (`hst-04:17`, `val-08:9`).
-    expect(audited.reduce((total, entry) => total + entry.audit.tallies.headerClaims, 0)).toBe(6);
+    // `txt-07`, and `sem-05`'s subtype header), the two raw lines (`hst-04:17`, `val-08:9`) and
+    // `idx-05`'s `[Subtype]` header, which its own `subtype-membership` evidence claims.
+    expect(audited.reduce((total, entry) => total + entry.audit.tallies.headerClaims, 0)).toBe(7);
     expect(audited.reduce((total, entry) => total + entry.audit.tallies.rawClaims, 0)).toBe(2);
     // … and no blank or comment line is ever claimed, so the unclaimed set is the rest of them.
     expect(audited.reduce((total, entry) => total + entry.audit.tallies.unclaimedLines, 0)).toBe(

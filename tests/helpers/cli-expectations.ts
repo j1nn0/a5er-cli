@@ -117,6 +117,31 @@ export const CLI_EXPECTATIONS: Readonly<Record<string, FixtureCliExpectation>> =
     inspect: { stderr: '', exitCode: 0 },
     validate: { stderr: '', exitCode: 0 },
   },
+  // The five D-10b fixtures carry only `info`/`warning` findings — `S_LEGACY_KEY`,
+  // `V_INDEX_LEGACY_ONLY`, `S_UNKNOWN_KEY`, `V_VIEW_COLUMNS_UNKNOWN` and
+  // `V_UNSUPPORTED_SUBTYPE_MEMBERSHIP` — so neither command writes a stderr line and neither
+  // can exit non-zero: `inspect` is `0` for a degraded read, `validate` only exits `3` on an
+  // `error`-severity finding, and none of these codes has that severity (§11, §12 rule 1).
+  'idx-02': {
+    inspect: { stderr: '', exitCode: 0 },
+    validate: { stderr: '', exitCode: 0 },
+  },
+  'idx-03': {
+    inspect: { stderr: '', exitCode: 0 },
+    validate: { stderr: '', exitCode: 0 },
+  },
+  'idx-04': {
+    inspect: { stderr: '', exitCode: 0 },
+    validate: { stderr: '', exitCode: 0 },
+  },
+  'idx-05': {
+    inspect: { stderr: '', exitCode: 0 },
+    validate: { stderr: '', exitCode: 0 },
+  },
+  'idx-06': {
+    inspect: { stderr: '', exitCode: 0 },
+    validate: { stderr: '', exitCode: 0 },
+  },
   'sem-01': {
     inspect: { stderr: '', exitCode: 0 },
     validate: { stderr: '', exitCode: 0 },

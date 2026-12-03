@@ -1,0 +1,41 @@
+﻿# A5:ER FORMAT:19
+# A5:ER ENCODING:UTF8
+
+[Manager]
+PageInfo="Main",3,"A4Landscape","$FFFFFF"
+
+[Entity]
+PName="ent_1"
+Field="col a","a","Integer","NOT NULL",0,"","",$FFFFFFFF,""
+
+Field="col b","b","Integer","NOT NULL",1,"","",$FFFFFFFF,""
+Index=ix=7,a,b
+Position="Main",10,10
+
+
+[Entity]
+PName="ent_2"
+Field="col a","a","Integer","NOT NULL",0,"","",$FFFFFFFF,""
+Index=ix=,a
+Position="Main",20,20
+
+
+[Entity]
+PName="ent_3"
+Field="col a","a","Integer","NOT NULL",0,"","",$FFFFFFFF,""
+Index=ix=0
+Position="Main",30,30
+
+
+[Entity]
+PName="ent_4"
+Field="col a","a","Integer","NOT NULL",0,"","",$FFFFFFFF,""
+Index=ix
+Position="Main",40,40
+
+
+[Entity]
+PName="ent_5"
+Field="col a","a","Integer","NOT NULL",0,"","",$FFFFFFFF,""
+Index==0,a
+Position="Main",50,50

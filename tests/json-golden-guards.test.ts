@@ -133,7 +133,7 @@ describe('json golden guards — registry coverage', () => {
       .map((spec) => spec.id)
       .sort();
 
-    expect(expected).toHaveLength(44);
+    expect(expected).toHaveLength(49);
     expect(GOLDEN_IDS).toEqual(expected);
   });
 

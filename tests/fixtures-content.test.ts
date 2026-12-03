@@ -95,8 +95,8 @@ function assertDeclaredTotals(spec: FixtureSpec, parsed: ParsedText): void {
 }
 
 describe('fixture content', () => {
-  it('registers exactly the 51 catalog fixtures', () => {
-    expect(FIXTURES).toHaveLength(51);
+  it('registers exactly the 56 catalog fixtures', () => {
+    expect(FIXTURES).toHaveLength(56);
     expect(FIXTURES.map((spec) => spec.id)).toEqual([
       'fmt-01',
       'fmt-02',
@@ -138,6 +138,11 @@ describe('fixture content', () => {
       'sem-09',
       'sem-10',
       'sem-11',
+      'idx-02',
+      'idx-03',
+      'idx-04',
+      'idx-05',
+      'idx-06',
       'hst-01',
       'hst-02',
       'hst-03',

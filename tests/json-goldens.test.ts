@@ -1,8 +1,8 @@
 /**
  * Stage 6 — golden envelopes (`architecture.md` §12, §13; `test-strategy.md` §3.6, §8, §14 stage 6).
  *
- * **What this file covers.** All **44** committed fixtures whose bytes exist in the repository:
- * the 39 `synthetic` entries and the 5 `bytes` entries of `tests/helpers/fixture-registry.ts`.
+ * **What this file covers.** All **49** committed fixtures whose bytes exist in the repository:
+ * the 44 `synthetic` entries and the 5 `bytes` entries of `tests/helpers/fixture-registry.ts`.
  * Each one is staged exactly as the reader will see it, run through the real four stages
  * (`loadSource` → `scanSource` → `classify` → `derivePartialSemantics`), serialized with
  * `command: 'inspect'`, have its temp path scrubbed to `<tmp>/<id>.a5er`, and compared
@@ -588,13 +588,13 @@ function lineOf(span: JsonSpan | null): number | null {
 }
 
 describe('json goldens — full-envelope sweep', () => {
-  it('has exactly one golden for each of the 44 committed synthetic and byte fixtures', () => {
+  it('has exactly one golden for each of the 49 committed synthetic and byte fixtures', () => {
     const expected = GOLDEN_CASES.map((spec) => `${spec.id}.expected.json`).sort();
     const actual = readdirSync(GOLDEN_DIR)
       .filter((name) => name.endsWith('.expected.json'))
       .sort();
 
-    expect(expected).toHaveLength(44);
+    expect(expected).toHaveLength(49);
     expect(actual).toEqual(expected);
   });
 
@@ -1293,6 +1293,40 @@ describe('json goldens — page and domain references (stage 6-B unit 3)', () =>
       { id: 'hst-01', pages: [[2, 10, 'resolved Main@4']], domains: [] },
       { id: 'hst-04', pages: [[2, 9, 'resolved Main@4']], domains: [] },
       { id: 'hst-05', pages: [[2, 7, 'resolved Main@3']], domains: [] },
+      // The five D-10b fixtures: every `Position` names the one `PageInfo` line the file declares.
+      // `idx-02`/`idx-04` report two header comment lines, so their `PageInfo` is line 5 before the
+      // section line numbers in §11.3's listing.
+      {
+        id: 'idx-02',
+        pages: [
+          [2, 12, 'resolved Main@5'],
+          [3, 19, 'resolved Main@5'],
+          [4, 27, 'resolved Main@5'],
+        ],
+        domains: [],
+      },
+      { id: 'idx-03', pages: [[2, 16, 'resolved Main@4']], domains: [] },
+      {
+        id: 'idx-04',
+        pages: [
+          [2, 13, 'resolved Main@5'],
+          [3, 20, 'resolved Main@5'],
+          [4, 27, 'resolved Main@5'],
+          [5, 34, 'resolved Main@5'],
+          [6, 41, 'resolved Main@5'],
+        ],
+        domains: [],
+      },
+      {
+        id: 'idx-05',
+        pages: [
+          [2, 10, 'resolved Main@4'],
+          [3, 16, 'resolved Main@4'],
+          [4, 23, 'resolved Main@4'],
+        ],
+        domains: [],
+      },
+      { id: 'idx-06', pages: [[2, 54, 'resolved Main@4']], domains: [] },
       {
         id: 'sem-01',
         pages: [
@@ -1587,13 +1621,13 @@ describe('json goldens — counting identities, FORMAT and the byte fixtures (st
       expect(golden.completeness).toEqual(envelope.completeness);
     });
   });
-  it('keeps all 44 goldens complete, stamped and self-consistent on their own', () => {
+  it('keeps all 49 goldens complete, stamped and self-consistent on their own', () => {
     // Read from disk only: this guard does not run the serializer, so a golden cannot be kept
     // honest by the code it is supposed to judge.
     const names = readdirSync(GOLDEN_DIR)
       .filter((name) => name.endsWith('.expected.json'))
       .sort();
-    expect(names).toHaveLength(44);
+    expect(names).toHaveLength(49);
     expect(names).toEqual(GOLDEN_CASES.map((spec) => `${spec.id}.expected.json`).sort());
     const FIELDS = [
       'contractVersion',
@@ -1660,7 +1694,7 @@ describe('json goldens — counting identities, FORMAT and the byte fixtures (st
       expect(raw['unsupported'], name).toEqual(expect.any(Array));
       expect(raw['diagnostics'], name).toEqual(expect.any(Array));
     }
-    expect(projected).toBe(42);
+    expect(projected).toBe(47);
     expect(rejected).toBe(2);
   });
 });

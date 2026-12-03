@@ -155,8 +155,8 @@ function runCliRaw(args: readonly string[]): Promise<Captured> {
 }
 
 describe('cli byte regression — inspect and validate stay byte-identical (§8.5)', () => {
-  it('covers 44 fixtures and both commands', () => {
-    expect(GOLDEN_CASES).toHaveLength(44);
+  it('covers 49 fixtures and both commands', () => {
+    expect(GOLDEN_CASES).toHaveLength(49);
     const goldens = readdirSync(GOLDEN_DIR).filter((name) => name.endsWith('.expected.json'));
     expect(goldens.sort()).toEqual(GOLDEN_CASES.map((spec) => `${spec.id}.expected.json`).sort());
   });

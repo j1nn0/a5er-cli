@@ -110,14 +110,14 @@ function fieldOf(message: string): string {
 }
 
 describe('json source counts — every golden reconciles against its own bytes (stage 6-C unit 1)', () => {
-  it('covers exactly the 44 committed goldens, each with a catalog entry', () => {
-    expect(GOLDEN_IDS).toHaveLength(44);
+  it('covers exactly the 49 committed goldens, each with a catalog entry', () => {
+    expect(GOLDEN_IDS).toHaveLength(49);
     const committed = FIXTURES.filter(
       (spec) => spec.fixtureClass === 'synthetic' || spec.fixtureClass === 'bytes',
     ).map((spec) => spec.id);
     expect([...GOLDEN_IDS]).toEqual([...committed].sort());
   });
-  it('derives all ten countable facts for the 42 count-bearing goldens (no mismatch)', () => {
+  it('derives all ten countable facts for the 47 count-bearing goldens (no mismatch)', () => {
     const mismatches: string[] = [];
     let counted = 0;
     let fatal = 0;
@@ -154,7 +154,7 @@ describe('json source counts — every golden reconciles against its own bytes (
     }
     // One message per mismatched field, so a failure names every wrong number at once.
     expect(mismatches).toEqual([]);
-    expect(counted).toBe(42);
+    expect(counted).toBe(47);
     expect(fatal).toBe(2);
   });
   it('derives the key split from the section-scoped tables (only three fixtures preserve)', () => {
@@ -189,6 +189,14 @@ describe('json source counts — every golden reconciles against its own bytes (
         preserved: 2,
         // Two keys inside unknown sections: `[<script>]` (l.11) and `[[Entity]]` (l.14).
         reasons: ['12:unknown-section:alert', '15:unknown-section:PName'],
+      },
+      {
+        id: 'idx-05',
+        parsed: 13,
+        preserved: 2,
+        // Two index keys in sections whose registry has no such key: `IndexInfo` in `[View]`
+        // (l.15) and `Index` in `[Subtype]` (l.22). The real entity's own `IndexInfo` is parsed.
+        reasons: ['15:no-registry-entry:IndexInfo', '22:no-registry-entry:Index'],
       },
       {
         id: 'txt-04',

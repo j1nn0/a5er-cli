@@ -592,9 +592,9 @@ describe('F4-B2-C — the index reconciles real scans unchanged', () => {
     expect(sectionHeaders + keys + comments + blank + raw).toBe(total);
   });
 
-  it('accounts for all 39 synthetic fixtures and puts their comments through the index', () => {
+  it('accounts for all 44 synthetic fixtures and puts their comments through the index', () => {
     const synthetic = FIXTURES.filter((entry) => entry.fixtureClass === 'synthetic');
-    expect(synthetic).toHaveLength(39);
+    expect(synthetic).toHaveLength(44);
 
     let comments = 0;
     for (const spec of synthetic) {

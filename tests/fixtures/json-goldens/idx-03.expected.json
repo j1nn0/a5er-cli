@@ -1,0 +1,885 @@
+{
+  "contractVersion": "0.1.0",
+  "tool": {
+    "name": "@j1nn0/a5er-cli",
+    "version": "<package-version>"
+  },
+  "command": "inspect",
+  "status": "ok",
+  "source": {
+    "path": "<tmp>/idx-03.a5er",
+    "sizeBytes": 412,
+    "sha256": "4f94711cd4c213234110bf3216ef246bfd94a6bded3717c3f4ae87a21229a327",
+    "encoding": {
+      "detected": "utf-8",
+      "bom": true,
+      "declared": null,
+      "mismatch": false
+    },
+    "format": {
+      "declared": 21,
+      "effective": 21,
+      "known": true
+    }
+  },
+  "limits": {
+    "maxBytes": 67108864,
+    "truncated": false
+  },
+  "schema": {
+    "objects": [
+      {
+        "kind": "entity",
+        "sectionIndex": 2,
+        "sectionHeader": "[Entity]",
+        "span": {
+          "sectionIndex": 2,
+          "startLine": 7,
+          "endLine": 7,
+          "keyLine": 7
+        },
+        "pname": {
+          "value": "t_odd",
+          "origin": "declared",
+          "raw": "\"t_odd\"",
+          "span": {
+            "sectionIndex": 2,
+            "startLine": 7,
+            "endLine": 7,
+            "keyLine": 7
+          }
+        },
+        "lname": null,
+        "comment": null,
+        "scalars": [
+          {
+            "key": "PName",
+            "keyRaw": "PName",
+            "origin": "declared",
+            "raw": "\"t_odd\"",
+            "span": {
+              "sectionIndex": 2,
+              "startLine": 7,
+              "endLine": 7,
+              "keyLine": 7
+            },
+            "value": {
+              "status": "decoded",
+              "kind": "string",
+              "value": "t_odd"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "elementsSeen": 9,
+            "logicalName": {
+              "value": "col one",
+              "origin": "declared",
+              "raw": "\"col one\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "physicalName": {
+              "value": "c1",
+              "origin": "declared",
+              "raw": "\"c1\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "dataType": {
+              "value": "Integer",
+              "origin": "declared",
+              "raw": "\"Integer\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "notNull": {
+              "value": true,
+              "origin": "declared",
+              "raw": "\"NOT NULL\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "notNullToken": "not-null",
+            "notNullRaw": "\"NOT NULL\"",
+            "keyOrder": {
+              "value": 0,
+              "origin": "declared",
+              "raw": "0",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "keyOrderToken": "ordinal",
+            "keyOrderRaw": "0",
+            "defaultValue": {
+              "value": "",
+              "origin": "declared",
+              "raw": "\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "comment": {
+              "value": "",
+              "origin": "declared",
+              "raw": "\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "color": {
+              "value": "$FFFFFFFF",
+              "origin": "declared",
+              "raw": "$FFFFFFFF",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "option": {
+              "value": "",
+              "origin": "declared",
+              "raw": "\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            "additionalOption": {
+              "value": "",
+              "origin": "defaulted",
+              "raw": "",
+              "span": null
+            },
+            "raw": "\"col one\",\"c1\",\"Integer\",\"NOT NULL\",0,\"\",\"\",$FFFFFFFF,\"\"",
+            "span": {
+              "sectionIndex": 2,
+              "startLine": 8,
+              "endLine": 8,
+              "keyLine": 8
+            }
+          },
+          {
+            "elementsSeen": 9,
+            "logicalName": {
+              "value": "col two",
+              "origin": "declared",
+              "raw": "\"col two\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "physicalName": {
+              "value": "c2",
+              "origin": "declared",
+              "raw": "\"c2\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "dataType": {
+              "value": "Integer",
+              "origin": "declared",
+              "raw": "\"Integer\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "notNull": {
+              "value": true,
+              "origin": "declared",
+              "raw": "\"NOT NULL\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "notNullToken": "not-null",
+            "notNullRaw": "\"NOT NULL\"",
+            "keyOrder": {
+              "value": 1,
+              "origin": "declared",
+              "raw": "1",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "keyOrderToken": "ordinal",
+            "keyOrderRaw": "1",
+            "defaultValue": {
+              "value": "",
+              "origin": "declared",
+              "raw": "\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "comment": {
+              "value": "",
+              "origin": "declared",
+              "raw": "\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "color": {
+              "value": "$FFFFFFFF",
+              "origin": "declared",
+              "raw": "$FFFFFFFF",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "option": {
+              "value": "",
+              "origin": "declared",
+              "raw": "\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            },
+            "additionalOption": {
+              "value": "",
+              "origin": "defaulted",
+              "raw": "",
+              "span": null
+            },
+            "raw": "\"col two\",\"c2\",\"Integer\",\"NOT NULL\",1,\"\",\"\",$FFFFFFFF,\"\"",
+            "span": {
+              "sectionIndex": 2,
+              "startLine": 9,
+              "endLine": 9,
+              "keyLine": 9
+            }
+          }
+        ],
+        "indexes": {
+          "canonical": [
+            {
+              "name": {
+                "value": "ix_two",
+                "origin": "declared",
+                "raw": "\"ix_two\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 10,
+                  "endLine": 10,
+                  "keyLine": 10
+                }
+              },
+              "uniqueness": {
+                "value": "unique",
+                "origin": "declared",
+                "raw": "1",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 10,
+                  "endLine": 10,
+                  "keyLine": 10
+                }
+              },
+              "uniquenessToken": "1",
+              "columns": [],
+              "option": {
+                "value": "",
+                "origin": "defaulted",
+                "raw": "",
+                "span": null
+              },
+              "elementsSeen": 2,
+              "raw": "\"ix_two\",1",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 10,
+                "endLine": 10,
+                "keyLine": 10
+              },
+              "role": "primary"
+            },
+            {
+              "name": {
+                "value": "ix_five",
+                "origin": "declared",
+                "raw": "\"ix_five\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 11,
+                  "endLine": 11,
+                  "keyLine": 11
+                }
+              },
+              "uniqueness": {
+                "value": "unique",
+                "origin": "declared",
+                "raw": "1",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 11,
+                  "endLine": 11,
+                  "keyLine": 11
+                }
+              },
+              "uniquenessToken": "1",
+              "columns": [
+                {
+                  "value": "c1",
+                  "origin": "declared",
+                  "raw": "c1",
+                  "span": {
+                    "sectionIndex": 2,
+                    "startLine": 11,
+                    "endLine": 11,
+                    "keyLine": 11
+                  }
+                }
+              ],
+              "option": {
+                "value": "",
+                "origin": "declared",
+                "raw": "\"\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 11,
+                  "endLine": 11,
+                  "keyLine": 11
+                }
+              },
+              "elementsSeen": 5,
+              "raw": "\"ix_five\",1,\"c1\",\"\",\"extra\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 11,
+                "endLine": 11,
+                "keyLine": 11
+              },
+              "role": "primary"
+            },
+            {
+              "name": {
+                "value": "ix",
+                "origin": "declared",
+                "raw": "\"ix\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 12,
+                  "endLine": 12,
+                  "keyLine": 12
+                }
+              },
+              "uniqueness": null,
+              "uniquenessToken": null,
+              "columns": [],
+              "option": {
+                "value": "",
+                "origin": "defaulted",
+                "raw": "",
+                "span": null
+              },
+              "elementsSeen": 1,
+              "raw": "\"ix\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 12,
+                "endLine": 12,
+                "keyLine": 12
+              },
+              "role": "primary"
+            },
+            {
+              "name": {
+                "value": "ix_empty",
+                "origin": "declared",
+                "raw": "\"ix_empty\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 13,
+                  "endLine": 13,
+                  "keyLine": 13
+                }
+              },
+              "uniqueness": {
+                "value": "non-unique",
+                "origin": "declared",
+                "raw": "0",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 13,
+                  "endLine": 13,
+                  "keyLine": 13
+                }
+              },
+              "uniquenessToken": "0",
+              "columns": [],
+              "option": {
+                "value": "",
+                "origin": "declared",
+                "raw": "\"\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 13,
+                  "endLine": 13,
+                  "keyLine": 13
+                }
+              },
+              "elementsSeen": 4,
+              "raw": "\"ix_empty\",0,\"\",\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 13,
+                "endLine": 13,
+                "keyLine": 13
+              },
+              "role": "primary"
+            },
+            {
+              "name": {
+                "value": "ix_noopt",
+                "origin": "declared",
+                "raw": "\"ix_noopt\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 14,
+                  "endLine": 14,
+                  "keyLine": 14
+                }
+              },
+              "uniqueness": {
+                "value": "unique",
+                "origin": "declared",
+                "raw": "1",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 14,
+                  "endLine": 14,
+                  "keyLine": 14
+                }
+              },
+              "uniquenessToken": "1",
+              "columns": [
+                {
+                  "value": "c1",
+                  "origin": "declared",
+                  "raw": "c1",
+                  "span": {
+                    "sectionIndex": 2,
+                    "startLine": 14,
+                    "endLine": 14,
+                    "keyLine": 14
+                  }
+                }
+              ],
+              "option": {
+                "value": "",
+                "origin": "defaulted",
+                "raw": "",
+                "span": null
+              },
+              "elementsSeen": 3,
+              "raw": "\"ix_noopt\",1,\"c1\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 14,
+                "endLine": 14,
+                "keyLine": 14
+              },
+              "role": "primary"
+            },
+            {
+              "name": {
+                "value": "ix_space",
+                "origin": "declared",
+                "raw": "\"ix_space\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 15,
+                  "endLine": 15,
+                  "keyLine": 15
+                }
+              },
+              "uniqueness": {
+                "value": "unique",
+                "origin": "declared",
+                "raw": "1",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 15,
+                  "endLine": 15,
+                  "keyLine": 15
+                }
+              },
+              "uniquenessToken": "1",
+              "columns": [
+                {
+                  "value": "c1",
+                  "origin": "declared",
+                  "raw": "c1",
+                  "span": {
+                    "sectionIndex": 2,
+                    "startLine": 15,
+                    "endLine": 15,
+                    "keyLine": 15
+                  }
+                },
+                {
+                  "value": " c2",
+                  "origin": "declared",
+                  "raw": " c2",
+                  "span": {
+                    "sectionIndex": 2,
+                    "startLine": 15,
+                    "endLine": 15,
+                    "keyLine": 15
+                  }
+                }
+              ],
+              "option": {
+                "value": "",
+                "origin": "declared",
+                "raw": "\"\"",
+                "span": {
+                  "sectionIndex": 2,
+                  "startLine": 15,
+                  "endLine": 15,
+                  "keyLine": 15
+                }
+              },
+              "elementsSeen": 4,
+              "raw": "\"ix_space\",1,\"c1, c2\",\"\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 15,
+                "endLine": 15,
+                "keyLine": 15
+              },
+              "role": "primary"
+            }
+          ],
+          "legacy": [],
+          "legacyOptions": [],
+          "primarySource": "canonical"
+        },
+        "primaryKey": {
+          "status": "inferred",
+          "value": ["c1", "c2"],
+          "origin": "inferred",
+          "span": null,
+          "derivedFrom": [
+            {
+              "sectionIndex": 2,
+              "startLine": 8,
+              "endLine": 8,
+              "keyLine": 8
+            },
+            {
+              "sectionIndex": 2,
+              "startLine": 9,
+              "endLine": 9,
+              "keyLine": 9
+            }
+          ],
+          "columns": [
+            {
+              "pname": "c1",
+              "ordinal": 0,
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              }
+            },
+            {
+              "pname": "c2",
+              "ordinal": 1,
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              }
+            }
+          ]
+        },
+        "positions": [
+          {
+            "kind": "object",
+            "page": {
+              "value": "Main",
+              "origin": "declared",
+              "raw": "\"Main\"",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 16,
+                "endLine": 16,
+                "keyLine": 16
+              }
+            },
+            "x": {
+              "value": 10,
+              "origin": "declared",
+              "raw": "10",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 16,
+                "endLine": 16,
+                "keyLine": 16
+              }
+            },
+            "y": {
+              "value": 10,
+              "origin": "declared",
+              "raw": "10",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 16,
+                "endLine": 16,
+                "keyLine": 16
+              }
+            },
+            "width": null,
+            "height": null,
+            "rawElements": [
+              {
+                "index": 0,
+                "raw": "\"Main\"",
+                "quoted": true
+              },
+              {
+                "index": 1,
+                "raw": "10",
+                "quoted": false
+              },
+              {
+                "index": 2,
+                "raw": "10",
+                "quoted": false
+              }
+            ],
+            "elementsSeen": 3,
+            "raw": "\"Main\",10,10",
+            "span": {
+              "sectionIndex": 2,
+              "startLine": 16,
+              "endLine": 16,
+              "keyLine": 16
+            }
+          }
+        ],
+        "effectiveColumns": {
+          "status": "complete",
+          "columns": [
+            {
+              "pname": "c1",
+              "logicalName": "col one",
+              "source": "declared",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              },
+              "collision": false
+            },
+            {
+              "pname": "c2",
+              "logicalName": "col two",
+              "source": "declared",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              },
+              "collision": false
+            }
+          ],
+          "declared": [
+            {
+              "pname": "c1",
+              "logicalName": "col one",
+              "source": "declared",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 8,
+                "endLine": 8,
+                "keyLine": 8
+              },
+              "collision": false
+            },
+            {
+              "pname": "c2",
+              "logicalName": "col two",
+              "source": "declared",
+              "span": {
+                "sectionIndex": 2,
+                "startLine": 9,
+                "endLine": 9,
+                "keyLine": 9
+              },
+              "collision": false
+            }
+          ],
+          "common": [],
+          "collisions": [],
+          "usingCommonColumns": {
+            "value": 1,
+            "origin": "defaulted",
+            "raw": "",
+            "span": null,
+            "token": "absent"
+          }
+        },
+        "attributes": []
+      }
+    ],
+    "relations": [],
+    "pages": [
+      {
+        "name": "Main",
+        "raw": "\"Main\",3,\"A4Landscape\",\"$FFFFFF\"",
+        "span": {
+          "sectionIndex": 1,
+          "startLine": 4,
+          "endLine": 4,
+          "keyLine": 4
+        },
+        "displayMode": 3,
+        "paperSize": "A4Landscape",
+        "background": "$FFFFFF",
+        "elementsSeen": 4,
+        "shape": "documented",
+        "rawElements": [
+          {
+            "index": 0,
+            "raw": "\"Main\"",
+            "quoted": true
+          },
+          {
+            "index": 1,
+            "raw": "3",
+            "quoted": false
+          },
+          {
+            "index": 2,
+            "raw": "\"A4Landscape\"",
+            "quoted": true
+          },
+          {
+            "index": 3,
+            "raw": "\"$FFFFFF\"",
+            "quoted": true
+          }
+        ]
+      }
+    ],
+    "pageReferences": [
+      {
+        "sectionIndex": 2,
+        "sectionKind": "Entity",
+        "declared": "Main",
+        "raw": "\"Main\"",
+        "span": {
+          "sectionIndex": 2,
+          "startLine": 16,
+          "endLine": 16,
+          "keyLine": 16
+        },
+        "status": "resolved",
+        "resolvedPage": {
+          "name": "Main",
+          "span": {
+            "sectionIndex": 1,
+            "startLine": 4,
+            "endLine": 4,
+            "keyLine": 4
+          }
+        },
+        "candidates": []
+      }
+    ],
+    "domains": [],
+    "domainReferences": [],
+    "commonFields": [],
+    "manager": {
+      "attributes": []
+    }
+  },
+  "unsupported": [],
+  "diagnostics": [],
+  "completeness": {
+    "sections": {
+      "total": 2,
+      "parsed": 2,
+      "preservedRaw": 0,
+      "unknown": 0
+    },
+    "keys": {
+      "total": 11,
+      "parsed": 11,
+      "preservedRaw": 0
+    },
+    "lines": {
+      "total": 16,
+      "accounted": 16,
+      "dropped": 0
+    },
+    "dropped": 0
+  }
+}
