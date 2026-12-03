@@ -42,22 +42,26 @@
  * - `JsonComplexPart` (`parts[]`) — no span and no raw; it belongs to an undecodable attribute token.
  * - `JsonEffectiveColumn`, `JsonColumnCollision`, `JsonPrimaryKeyColumn`, page/domain candidates —
  *   `span` only; they restate a line another record already claims.
- * - The 65 `raw: ''` + `span: null` records — nothing to claim (checked as a group in 2).
+ * - The 108 `raw: ''` + `span: null` records — 65 in the original corpus and 43 added by WU-3 —
+ *   nothing to claim (checked as a group in 2).
  * - `enc-04` and `hst-02` — `schema: null`, so they contribute no raw record at all; they are
  *   skipped and never given fabricated provenance.
  * - `keys.parsed` / `keys.preservedRaw` — not a provenance question, and now derived from the
  *   section-scoped key tables in `json-source-counts.test.ts` (C3 removed C1's "not derivable"
  *   boundary: the split is a table lookup, not a parser opinion).
- * - The arms no golden reaches, measured rather than assumed: `effectiveColumns.columns[].collision:
- *   true` (0), a non-empty `collisions` list (0), `RelationColumn.empty: true` (0 of 19 columns),
- *   `RelationEndpoint.status: 'ambiguous'` with two or more candidates (0; the corpus has 13
- *   endpoints with one candidate and 1 with none), a user-domain reference (0) and R28's empty
+ * - The arms no golden reaches, measured rather than assumed: `RelationColumn.empty: true` (0 of 19
+ *   columns), `RelationEndpoint.status: 'ambiguous'` with two or more candidates (0; the corpus has
+ *   13 endpoints with one candidate and 1 with none), a user-domain reference (0) and R28's empty
  *   relation slot (0). Their JSON arms are covered by inline documents in
- *   `tests/json-contract.test.ts`, not by a golden, and are not asserted here.
+ *   `tests/json-contract.test.ts`, not by a golden, and are not asserted here. WU-3's `idx-06`
+ *   *does* reach the declared-only collision arms — two `Field` lines with the same physical name
+ *   (` pad ` at lines 26 and 32) mark both effective columns `collision: true` and publish one
+ *   `collisions` record with two spans — so those two arms are no longer in this list.
  * - The `positions[].x`/`y` slots are bound to their element indices in the test below, which is the
- *   one same-line ambiguity slice membership cannot see: of the 53 object positions (the other 7
- *   are relations, which have line geometry instead), 37 write the *same* number for `x` and `y`,
- *   so only the remaining 16 can distinguish the two slots at all.
+ *   one same-line ambiguity slice membership cannot see: of the 53 object positions of the original
+ *   corpus (the other 7 are relations, which have line geometry instead), 37 write the *same* number
+ *   for `x` and `y`, so only the remaining 16 can distinguish the two slots at all. WU-3's 13 new
+ *   object positions all write the same token twice, so they add nothing to that 16.
  *
  * Two source lines are byte-identical in `sem-08` (`PName="twin"` at 7 and 12), so swapping those
  * two spans cannot be caught by content alone; the section-ordinal check below is what catches it.
@@ -911,61 +915,79 @@ describe('json provenance — every raw/span pair comes from its own line (stage
     // Slice membership cannot tell `x` from `y` when both elements hold the same text, and 37 of the
     // 60 positions do exactly that. Binding the named slot to its element index is the only check
     // that can: page → element 0, x → 1, y → 2, width → 3, height → 4.
-    let positions = 0;
-    let distinct = 0;
-    let undecoded = 0;
-    for (const entry of auditAll()) {
-      const schema = entry.golden['schema'];
-      if (!isRecord(schema)) continue;
-      for (const object of arrayAt(schema, 'objects').filter(isRecord)) {
-        for (const position of arrayAt(object, 'positions').filter(isRecord)) {
-          if (position['kind'] !== 'object') continue;
-          const span = spanAt(position);
-          if (span === null) continue;
-          const elements = lineSlices(recordText(entry.counts, span.keyLine));
-          const slots: readonly (readonly [string, number])[] = [
-            ['page', 0],
-            ['x', 1],
-            ['y', 2],
-            ['width', 3],
-            ['height', 4],
-          ];
-          positions += 1;
-          for (const [slot, index] of slots) {
-            const value = position[slot];
-            if (!isRecord(value)) continue;
-            const raw = stringAt(value, 'raw');
-            const expected = elements.elements[index];
-            if (expected === undefined) {
-              throw new Error(`${entry.id}: position has no element ${String(index)}`);
+    //
+    // D-10c: the walk runs per corpus as well as over the whole set, so a redistribution between
+    // the 44 pre-existing goldens and the five `idx-*` ones cannot hide behind the total.
+    const totals = { positions: 0, distinct: 0, undecoded: 0 };
+    const walk = (entries: readonly Audited[], tallies: typeof totals): void => {
+      let positions = 0;
+      let distinct = 0;
+      let undecoded = 0;
+      for (const entry of entries) {
+        const schema = entry.golden['schema'];
+        if (!isRecord(schema)) continue;
+        for (const object of arrayAt(schema, 'objects').filter(isRecord)) {
+          for (const position of arrayAt(object, 'positions').filter(isRecord)) {
+            if (position['kind'] !== 'object') continue;
+            const span = spanAt(position);
+            if (span === null) continue;
+            const elements = lineSlices(recordText(entry.counts, span.keyLine));
+            const slots: readonly (readonly [string, number])[] = [
+              ['page', 0],
+              ['x', 1],
+              ['y', 2],
+              ['width', 3],
+              ['height', 4],
+            ];
+            positions += 1;
+            for (const [slot, index] of slots) {
+              const value = position[slot];
+              if (!isRecord(value)) continue;
+              const raw = stringAt(value, 'raw');
+              const expected = elements.elements[index];
+              if (expected === undefined) {
+                throw new Error(`${entry.id}: position has no element ${String(index)}`);
+              }
+              expect(
+                raw,
+                `${entry.id} line ${String(span.keyLine)} ${slot} → element ${String(index)}`,
+              ).toBe(expected.trimmed);
+              // The decoded coordinate is the element's inner text, never its padding or quotes.
+              // A token that does not decode keeps its `raw` and has a `null` value; none exists in
+              // the corpus, so that arm is counted rather than silently skipped.
+              const decoded = scalarText(value, 'value');
+              if (decoded === null) undecoded += 1;
+              else expect(decoded, `${entry.id} ${slot} value`).toBe(expected.inner);
             }
-            expect(
-              raw,
-              `${entry.id} line ${String(span.keyLine)} ${slot} → element ${String(index)}`,
-            ).toBe(expected.trimmed);
-            // The decoded coordinate is the element's inner text, never its padding or quotes.
-            // A token that does not decode keeps its `raw` and has a `null` value; none exists in
-            // the corpus, so that arm is counted rather than silently skipped.
-            const decoded = scalarText(value, 'value');
-            if (decoded === null) undecoded += 1;
-            else expect(decoded, `${entry.id} ${slot} value`).toBe(expected.inner);
+            const x = position['x'];
+            const y = position['y'];
+            if (isRecord(x) && isRecord(y) && stringAt(x, 'raw') !== stringAt(y, 'raw'))
+              distinct += 1;
           }
-          const x = position['x'];
-          const y = position['y'];
-          if (isRecord(x) && isRecord(y) && stringAt(x, 'raw') !== stringAt(y, 'raw'))
-            distinct += 1;
         }
       }
-    }
+      tallies.positions += positions;
+      tallies.distinct += distinct;
+      tallies.undecoded += undecoded;
+    };
+
+    const original = { positions: 0, distinct: 0, undecoded: 0 };
+    const added = { positions: 0, distinct: 0, undecoded: 0 };
+    walk(auditAll(ORIGINAL_CORPUS), original);
+    walk(auditAll(NEW_CORPUS), added);
+    walk(auditAll(), totals);
+
     // 53 + 13 object positions (the other 7 are relations with their own geometry), the five
     // `idx-*` fixtures contributing 3 + 1 + 5 + 3 + 1 from §11.3's listings.
-    expect(positions).toBe(66);
+    expect([original.positions, added.positions]).toEqual([53, 13]);
     // Only these positions can distinguish x from y; the rest are same-token and unobservable.
     // Every one of the 13 new object positions writes the same token twice (`10,10`, `20,20`, …),
-    // so registering them cannot move this number: it stays the original 16.
-    expect(distinct).toBe(16);
+    // so registering them cannot move this number: it stays the original 16 and adds nothing.
+    expect([original.distinct, added.distinct]).toEqual([16, 0]);
     // Every coordinate in the corpus decodes, so the `null` arm above is measured, not assumed.
-    expect(undecoded).toBe(0);
+    expect([original.undecoded, added.undecoded]).toEqual([0, 0]);
+    // … and the total is the sum of the two parts, not a third measurement.
+    expect(totals).toEqual({ positions: 53 + 13, distinct: 16 + 0, undecoded: 0 + 0 });
   });
   it('pins the two granularities of a column list and the ownership shape', () => {
     const audited = auditAll();
@@ -1011,15 +1033,46 @@ describe('json provenance — every raw/span pair comes from its own line (stage
     if (fmt01 === undefined) throw new Error('fmt-01 is missing');
     expect(fmt01.audit.tallies.maxClaims).toBe(11);
     expect(fmt01.audit.tallies.sharedLines).toBeGreaterThan(0);
+
+    // D-10c: the ownership tallies are pinned per corpus and reconciled, not only as a total. A
+    // change that moves a claim from an original fixture to a new one leaves every total below
+    // unchanged, so only the pair can see it.
+    const byCorpus = (ids: readonly string[]): { shared: number; headers: number; raw: number } => {
+      const entries = audited.filter((entry) => ids.includes(entry.id));
+      return {
+        shared: entries.reduce((total, entry) => total + entry.audit.tallies.sharedLines, 0),
+        headers: entries.reduce((total, entry) => total + entry.audit.tallies.headerClaims, 0),
+        raw: entries.reduce((total, entry) => total + entry.audit.tallies.rawClaims, 0),
+      };
+    };
+    const originalOwnership = byCorpus(ORIGINAL_CORPUS);
+    const newOwnership = byCorpus(NEW_CORPUS);
+
     // 254 lines of the original corpus are claimed by more than one record, and every one is a
-    // key line. The five new fixtures add 81 (their `Field`/`IndexInfo`/`Index`/`Position` lines,
-    // counted from their own text), for 335 in total.
-    expect(audited.reduce((total, entry) => total + entry.audit.tallies.sharedLines, 0)).toBe(335);
+    // key line; the five new fixtures add 81 (their `Field`/`IndexInfo`/`Index`/`Position` lines,
+    // counted from their own text).
+    expect([originalOwnership.shared, newOwnership.shared]).toEqual([254, 81]);
     // Every claim outside a key line is evidence: six section headers (`hst-04` ×3, `txt-04`,
     // `txt-07`, and `sem-05`'s subtype header), the two raw lines (`hst-04:17`, `val-08:9`) and
     // `idx-05`'s `[Subtype]` header, which its own `subtype-membership` evidence claims.
-    expect(audited.reduce((total, entry) => total + entry.audit.tallies.headerClaims, 0)).toBe(7);
-    expect(audited.reduce((total, entry) => total + entry.audit.tallies.rawClaims, 0)).toBe(2);
+    expect([originalOwnership.headers, newOwnership.headers]).toEqual([6, 1]);
+    expect([originalOwnership.raw, newOwnership.raw]).toEqual([2, 0]);
+    // The totals are the sums of the two parts, never a third measurement.
+    const sharedLines = audited.reduce(
+      (total, entry) => total + entry.audit.tallies.sharedLines,
+      0,
+    );
+    const headerClaims = audited.reduce(
+      (total, entry) => total + entry.audit.tallies.headerClaims,
+      0,
+    );
+    const rawClaims = audited.reduce((total, entry) => total + entry.audit.tallies.rawClaims, 0);
+    expect(sharedLines).toBe(254 + 81);
+    expect(sharedLines).toBe(originalOwnership.shared + newOwnership.shared);
+    expect(headerClaims).toBe(6 + 1);
+    expect(headerClaims).toBe(originalOwnership.headers + newOwnership.headers);
+    expect(rawClaims).toBe(2 + 0);
+    expect(rawClaims).toBe(originalOwnership.raw + newOwnership.raw);
     // … and no blank or comment line is ever claimed, so the unclaimed set is the rest of them.
     expect(audited.reduce((total, entry) => total + entry.audit.tallies.unclaimedLines, 0)).toBe(
       audited.reduce(

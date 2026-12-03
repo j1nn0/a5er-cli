@@ -1359,7 +1359,7 @@ export const FIXTURES: readonly FixtureSpec[] = [
     file: 'idx-04-legacy-boundary.a5er',
     fixtureClass: 'synthetic',
     purpose:
-      'FORMAT:19 legacy Index across the observed/unrecognised boundary: empty name, empty flag, no payload.',
+      'FORMAT:19 legacy Index across the observed/unrecognised boundary: an empty name, an empty flag, and two payloads that carry no recognisable index definition information (only their verbatim payload is kept).',
     specRefs: ['§11.3 idx-04', 'D-10b', 'F2', 'U7', 'D5', 'L6'],
     stage: 4,
     expectation: {

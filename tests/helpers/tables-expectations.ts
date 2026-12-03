@@ -119,8 +119,11 @@ export const TABLE_EXPECTATIONS: Readonly<Record<string, ExpectedFixture>> = {
   // The five D-10b fixtures, derived line by line from their own text: `LINE` is the last `PName`
   // line (`idx-02`/`idx-04` count two comment lines before `PageInfo`, so their sections start
   // two lines later than the others), `DECLARED` is the number of `Field` lines, `COMMON` is `0`
-  // because none of them writes a `[Manager] CommonField`, and `idx-05`'s view names its columns
-  // from its `Query` (it declares no `LNameByComment`) while its `[Subtype]` is a citation only.
+  // because none of them writes a `[Manager] CommonField`, and `idx-05`'s `[Subtype]` is a citation
+  // only. `idx-05`'s view is `view-columns-not-stored`: a view stores no columns at all, and its
+  // `Query` text names a column but is not a stored column list. `LNameByComment` is absent there,
+  // so the alternative reason — `view-columns-named-from-query` — does not apply either; the row's
+  // three counts are `unknown` and its `reason` is the `not-stored` one.
   'idx-02': {
     rows: [
       row(2, 8, 'entity', 'ent_a', null, 1, 0, 1, null),

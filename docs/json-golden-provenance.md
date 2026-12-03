@@ -216,6 +216,31 @@ that re-derive the same facts from the bytes on every run (`tests/json-source-co
 `tests/json-provenance.test.ts`), which is what makes the claim checkable without trusting the
 authoring story.
 
+## WU-3's five `idx-*` goldens: an independent audit, with its own disclosure
+
+The five goldens WU-3 added (`idx-02` … `idx-06`) have a second, separate document:
+`docs/json-golden-independent-audit.md`. It exists because their first authoring projection was
+**not** independent — it took `loadSource`/`scanSource`/`classify`/`derivePartialSemantics`/
+`integrate` and the product's `decode*` helpers as inputs (it never called `serialize()` and never
+copied CLI stdout, but it could not have caught a decoder defect). The independent review of PR #61
+rebuilt the five values from the specification and the fixture bytes and found no difference; that
+audit document makes the same derivation reproducible.
+
+It carries the twelve item-by-item derivations (fixture bytes and digests, spec clauses, the JSON
+structure each section and key feeds, every diagnostic's code/severity/line/order with its rationale,
+`source`/`completeness`/`unsupported`, the object/field/index/position/page-reference records,
+`raw`/`span`/`origin` and element counts, `primarySource`/`role`/`uniqueness`/legacy shape, the
+inferred primary keys and their `derivedFrom`, the comparison method and result, and the exact list of
+covered and out-of-scope paths), plus a self-contained spec-only checker that imports nothing from
+`src/` and re-derives all five envelopes from the bytes: 5 of 5 identical over 5,399 audited leaves.
+Two paths are declared out of scope with a reason — the diagnostic `message` sentence and the
+`details` record — because §11 and §12 rule 1 leave them to the layer rather than to the
+specification.
+
+As with the 44 goldens above, the derivation for these five happened in a one-off projection and is
+recorded in that document plus the guards that re-read the bytes on every run
+(`tests/json-source-counts.test.ts`, `tests/json-provenance.test.ts`, and the audit itself).
+
 ## Related anchors
 
 - `architecture.md` §4.1 (physical lines), §7.4 (blank/comment/raw), §10.4 (header shape and the
@@ -224,6 +249,8 @@ authoring story.
   §8 (status is severity-derived), §10 (gates).
 - `tests/helpers/fixture-registry.ts` — the catalog these rows are keyed by; the key split's
   catalogue witness.
+- `docs/json-golden-independent-audit.md` — the spec-only re-derivation of WU-3's five goldens, its
+  twelve item-by-item derivations and the recorded run.
 - `tests/helpers/key-tables.ts` — the eight key tables as data (111 names), and
   `tests/json-source-counts.test.ts` — the split, the header-region/padded-key rules, and the
   legacy-is-parsed proof.
