@@ -281,16 +281,40 @@ function entitySpan(section: ClassifiedSection): Span {
 }
 
 /**
- * A section's decoded index records, which every section kind is guaranteed to carry.
+ * A section's decoded index records, which every classified section kind carries (§10.1).
  *
- * Its absence is a contract violation of the decoder, not a property of the file, so it throws
- * before any byte is written (§10.1). The records themselves keep their declaration order, their
- * role label and their spans: this projection reads them and changes nothing.
+ * The decoder builds one `SectionDecoding` per classified section — object or not — so `indexes`
+ * being absent is a contract violation of this tool, never a property of the file. It throws before
+ * any byte is written, and it throws for **every** kind rather than for the entities a projection
+ * happens to list: a check that only covered the listed rows would let a missing member on a view, a
+ * manager or an entity the selection dropped become a silently empty or silently absent answer.
+ *
+ * The switch is exhaustive over `SectionKind`, so a new kind is a compile error rather than a silent
+ * `default`. A value outside the union (an untyped boundary) throws instead of being skipped, and
+ * `unknown` is an ordinary kind here: its keys stay `unsupported` evidence, which this guard does not
+ * touch. Empty `canonical`/`legacy`/`legacyOptions` arrays are legal — a section may declare no
+ * index record at all.
  */
-function requireIndexes(records: DecodedIndexes | undefined, sectionIndex: number): DecodedIndexes {
+function requireSectionIndexes(section: ClassifiedSection): DecodedIndexes {
+  switch (section.kind) {
+    case 'Manager':
+    case 'Entity':
+    case 'Relation':
+    case 'View':
+    case 'Subtype':
+    case 'Shape':
+    case 'Line':
+    case 'Comment':
+    case 'unknown':
+      break;
+    default:
+      return assertNever(section.kind, `section kind of section ${String(section.index)}`);
+  }
+
+  const records: DecodedIndexes | undefined = section.decoded.indexes;
   if (records === undefined) {
     throw new Error(
-      `indexes envelope: decoded indexes for section ${String(sectionIndex)} is missing from the classification`,
+      `indexes envelope: decoded indexes for section ${String(section.index)} is missing from the classification`,
     );
   }
   return records;
@@ -367,6 +391,67 @@ function summarise(entities: readonly JsonIndexesEntity[]): JsonIndexesSummary {
 }
 
 /**
+ * The section a selected document may list, or an internal error (§8.2, §5.2).
+ *
+ * The projection did not perform the selection — `selectIndexesEntity()` did, for the command
+ * layer — so this is the consistency check it can still make about the answer it was handed. All
+ * five conditions must hold, and each failure is a defect in the call rather than a finding about
+ * the file: no document is produced, and nothing is degraded into an empty selection.
+ *
+ * 1. `indexes` answers for entities only: a `[View]` or a `[Subtype]` identity is never an answer.
+ * 2. The identity names a section this document actually has, and that section is an `[Entity]`.
+ * 3. The operand and the identity are one answer — a name that did not match cannot list anything.
+ * 4. The section's own final `PName` is the identity's name: `PName` is last-wins (§4.2), so an
+ *    identity built from an earlier declaration, or from another document, cannot be listed.
+ * 5. A section whose final `PName` is missing or uninterpretable is never a selected arm. Such an
+ *    entity can be displayed by whole-diagram scope (`pname: null`) but has no identity to select,
+ *    so accepting one here would invent the match the walk refused to make.
+ *
+ * A declared empty `PName` is a name and stays selectable by the empty operand; nothing is
+ * normalised, no case is folded, and no message repeats file text (an internal error reaches stderr).
+ */
+function requireSelectedEntity(
+  sections: readonly ClassifiedSection[],
+  selection: IndexesSelectionContext,
+): void {
+  const { identity, name } = selection;
+
+  if (identity.kind !== 'Entity') {
+    throw new TypeError(`indexes envelope: a ${identity.kind} has no index record`);
+  }
+
+  const section = sections.find((candidate) => candidate.index === identity.sectionIndex);
+  if (section === undefined) {
+    throw new Error(
+      `indexes envelope: section ${String(identity.sectionIndex)} is missing from the classification`,
+    );
+  }
+  if (section.kind !== 'Entity') {
+    throw new TypeError(
+      `indexes envelope: section ${String(section.index)} is a ${section.kind}, not an Entity`,
+    );
+  }
+
+  if (identity.pname !== name) {
+    throw new Error(
+      `indexes envelope: the operand for section ${String(section.index)} does not match the identity's name`,
+    );
+  }
+
+  const declared = declaredText(section, 'PName');
+  if (declared === null) {
+    throw new Error(
+      `indexes envelope: section ${String(section.index)} declares no usable PName to select`,
+    );
+  }
+  if (declared !== identity.pname) {
+    throw new Error(
+      `indexes envelope: the identity for section ${String(section.index)} is not the name the section declares`,
+    );
+  }
+}
+
+/**
  * Build the indexes document from the stage results and their integration (§8.1–§8.5).
  *
  * One pass over `classification.sections` replaces the inspect envelope: an `[Entity]` becomes one
@@ -422,25 +507,30 @@ export function buildIndexesEnvelope(
   }
 
   const sections = input.classification.sections;
+
+  // Fail closed before anything is filtered or listed: every classified section — a listed entity, an
+  // entity a selection drops, a view, a subtype, a manager, a relation, an unmodelled section — must
+  // carry the decoder's index records (§10.1). A per-row check would cover only what this document
+  // happens to show, so a missing member elsewhere would never be noticed by the command.
+  for (const section of sections) requireSectionIndexes(section);
+  if (selection !== null) requireSelectedEntity(sections, selection);
+
   const tally: ObjectTally = { entity: 0, view: 0, subtype: 0 };
   const entities: JsonIndexesEntity[] = [];
-  let selectedListed = false;
 
   for (const section of sections) {
     switch (section.kind) {
       case 'Entity': {
         const objectIndex = placeObject(tally, 'Entity');
         if (selection !== null && selection.identity.sectionIndex !== section.index) break;
-        const indexes = requireIndexes(section.decoded.indexes, section.index);
         entities.push({
           objectIndex,
           sectionIndex: section.index,
           span: copySpan(entitySpan(section)),
           pname: declaredText(section, 'PName'),
           lname: declaredText(section, 'LName'),
-          indexes: jsonIndexes(indexes),
+          indexes: jsonIndexes(requireSectionIndexes(section)),
         });
-        if (selection !== null) selectedListed = true;
         break;
       }
       case 'View':
@@ -456,15 +546,18 @@ export function buildIndexesEnvelope(
     }
   }
 
-  if (selection !== null && !selectedListed) {
-    // The caller selected an identity this input does not have as an `[Entity]`; that is a defect in
-    // the call, not a finding about the file, and it must not become an empty document.
-    if (selection.identity.kind !== 'Entity') {
-      throw new TypeError(`indexes envelope: a ${selection.identity.kind} has no index record`);
+  if (selection !== null) {
+    // (2) of `requireSelectedEntity()`: the document lists exactly the section the identity names.
+    const listed = entities.at(0);
+    if (
+      entities.length !== 1 ||
+      listed === undefined ||
+      listed.sectionIndex !== selection.identity.sectionIndex
+    ) {
+      throw new TypeError(
+        'indexes envelope: a selected document must list exactly the selected section',
+      );
     }
-    throw new Error(
-      `indexes envelope: section ${String(selection.identity.sectionIndex)} is missing from the classification`,
-    );
   }
 
   const objects: JsonIndexesObjects = {

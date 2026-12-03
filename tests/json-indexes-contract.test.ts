@@ -32,15 +32,16 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadSource } from '../src/decode/load.js';
 import type {
   JsonEnvelope,
   JsonIndexesEntity,
   JsonIndexesEnvelope,
+  JsonIndexesResult,
   JsonValue,
 } from '../src/json/index.js';
 import {
@@ -53,16 +54,29 @@ import {
 import { strictReplacer } from '../src/json/serialize.js';
 import { COMMAND_TABLE } from '../src/commands.js';
 import { DEFAULT_LIMITS } from '../src/io/limits.js';
+import type { ClassifiedSection } from '../src/schema/index.js';
 import { classify } from '../src/schema/index.js';
-import type { ObjectIdentity } from '../src/semantic/index.js';
+import type { ObjectIdentity, ObjectKind } from '../src/semantic/index.js';
 import { derivePartialSemantics } from '../src/semantic/index.js';
 import { scanSource } from '../src/syntax/index.js';
-import type { IntegrationInput } from '../src/validate/index.js';
+import type { IntegrationInput, LoadedIntegrationInput } from '../src/validate/index.js';
 import { integrate, isLoadedInput } from '../src/validate/index.js';
 import type { IndexesSelectionContext } from '../src/view/indexes.js';
 import { buildIndexesEnvelope, selectIndexesEntity } from '../src/view/indexes.js';
 import { assertCodes } from './helpers/assert-codes.js';
+import { FIXTURES } from './helpers/fixture-registry.js';
+import {
+  FUZZ_ID,
+  FUZZ_MUTANTS,
+  GENERATED_BUILDERS,
+  buildFuzzMutants,
+} from './helpers/generated.js';
 import { stage } from './helpers/stage.js';
+import * as enc03 from './fixtures/bytes/enc-03-sjis.js';
+import * as enc04 from './fixtures/bytes/enc-04-undecodable.js';
+import * as enc05 from './fixtures/bytes/enc-05-utf16le.js';
+import * as hst02 from './fixtures/bytes/hst-02-binary.js';
+import * as hst05 from './fixtures/bytes/hst-05-mixed-eol.js';
 
 // ── §8.1–§8.4's key sets, written out rather than imported from the module under test ─────────────
 
@@ -180,11 +194,277 @@ function inspectOf(path: string): JsonEnvelope {
   return serialize(inputOf(path), { command: 'inspect', path });
 }
 
-/** The identities a loaded document declares — the only input a selection walk reads. */
-function identitiesOf(path: string): readonly ObjectIdentity[] {
+/** A loaded input, or a clear failure: every guard test needs the classification, not just a path. */
+function loadedOf(path: string): LoadedIntegrationInput {
   const input = inputOf(path);
   if (!isLoadedInput(input)) throw new Error('expected the fixture to load');
-  return input.semantics.identities;
+  return input;
+}
+
+/** The identities a loaded document declares — the only input a selection walk reads. */
+function identitiesOf(path: string): readonly ObjectIdentity[] {
+  return loadedOf(path).semantics.identities;
+}
+
+/**
+ * A loaded input with one classified section deliberately broken — in memory only.
+ *
+ * The type contract says `decoded.indexes` is always present and `kind` is a closed union, so the two
+ * fail-closed guards can only be reached by stepping outside it on purpose. This is the single cast in
+ * this file, it is confined to building a *broken* input that no file can produce, and it writes
+ * nothing: the guards must throw rather than ship a silent answer.
+ */
+function withBrokenSection(
+  input: LoadedIntegrationInput,
+  sectionIndex: number,
+  patch: {
+    readonly kind?: string;
+    readonly omitIndexes?: boolean;
+    readonly dropPnameDecoding?: boolean;
+  },
+): IntegrationInput {
+  const sections = input.classification.sections.map((section) => {
+    if (section.index !== sectionIndex) return section;
+    const decoded: Record<string, unknown> = { ...section.decoded };
+    if (patch.omitIndexes === true) delete decoded['indexes'];
+    const entries =
+      patch.dropPnameDecoding === true
+        ? section.entries.map((entry) =>
+            entry.kind === 'parsed' && entry.occurrence.spec.key === 'PName'
+              ? {
+                  kind: 'parsed' as const,
+                  occurrence: {
+                    ...entry.occurrence,
+                    // `PName` is a plain string in the registry, so a file cannot reach this: the
+                    // undecodable branch is proved in memory, like the missing-indexes one.
+                    decoded: {
+                      ok: false as const,
+                      invalid: {
+                        reason: 'not-a-boolean' as const,
+                        raw: entry.occurrence.raw,
+                        span: entry.occurrence.span,
+                      },
+                      diagnostics: [],
+                    },
+                  },
+                }
+              : entry,
+          )
+        : section.entries;
+    const broken: Record<string, unknown> = {
+      ...section,
+      kind: patch.kind ?? section.kind,
+      decoded,
+      entries,
+    };
+    return broken as unknown as ClassifiedSection;
+  });
+  return { ...input, classification: { ...input.classification, sections } };
+}
+
+/** Build an in-memory document with one broken section; the original integration is reused. */
+function buildBroken(
+  input: LoadedIntegrationInput,
+  path: string,
+  sectionIndex: number,
+  patch: {
+    readonly kind?: string;
+    readonly omitIndexes?: boolean;
+    readonly dropPnameDecoding?: boolean;
+  },
+  selection: IndexesSelectionContext | null = null,
+): () => JsonIndexesEnvelope {
+  const broken = withBrokenSection(input, sectionIndex, patch);
+  return () => buildIndexesEnvelope(broken, integrate(input), { path, selection });
+}
+
+/** Write several in-memory documents to one throwaway directory, probe them, and clean up. */
+function withFiles<T>(
+  files: readonly { readonly name: string; readonly bytes: Uint8Array }[],
+  probe: (paths: readonly string[]) => T,
+): T {
+  const directory = mkdtempSync(join(tmpdir(), 'a5er-indexes-files-'));
+  try {
+    const paths = files.map((file) => {
+      const path = join(directory, file.name);
+      writeFileSync(path, file.bytes);
+      return path;
+    });
+    return probe(paths);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * How many documents `eachRegisteredDocument()` visits, derived from the same three sources.
+ *
+ * Nothing is pinned: the number is `synthetic + bytes + the builder family sizes + fuzz mutants`, so a
+ * fixture or a generator change moves it and the two fixture-wide tests fail until they are re-run,
+ * rather than silently covering less.
+ */
+function expectedDocumentCases(): number {
+  const synthetic = FIXTURES.filter((spec) => spec.fixtureClass === 'synthetic').length;
+  const built = Object.values(GENERATED_BUILDERS).reduce(
+    (total, build) => total + build().length,
+    0,
+  );
+  return synthetic + BYTE_FIXTURES.length + built + FUZZ_MUTANTS;
+}
+
+/** The read arm's `result`, refusing a failed document so a test says which arm it expects. */
+function resultOf(document: JsonIndexesEnvelope): JsonIndexesResult {
+  return readOf(document).result;
+}
+
+/** Build a document for one selection context; the guards are what the P2-2 tests are about. */
+function buildWithSelection(
+  path: string,
+  selection: IndexesSelectionContext,
+): () => JsonIndexesEnvelope {
+  return () => indexesOf(path, selection);
+}
+
+/**
+ * A document with one section of every classified kind, plus a legitimate `[Bogus]` section.
+ *
+ * `[Bogus]` is **not** the off-union case: the scanner classifies an unrecognised header as `unknown`,
+ * which is an ordinary kind whose keys stay `unsupported` evidence (§7.5). The off-union kind is the
+ * in-memory patch of `withBrokenSection()`, which no file can produce.
+ */
+function allKindsDocument(): string {
+  return [
+    '\uFEFF# A5:ER FORMAT:21',
+    '',
+    '[Manager]',
+    'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+    '',
+    '[Entity]',
+    'PName="e"',
+    INLINE_FIELD,
+    'IndexInfo="ix",0,"a",""',
+    'Position="Main",10,10',
+    '',
+    '[View]',
+    'PName="v"',
+    'Query="SELECT 1"',
+    'Position="Main",20,20',
+    '',
+    '[Subtype]',
+    'PName="s"',
+    'SharedMode=0',
+    'CompleteCategory=0',
+    'Position="Main",30,30',
+    'ZOrder=1',
+    '',
+    '[Relation]',
+    'Entity1="e"',
+    'Entity2="e"',
+    'Fields1="a"',
+    'Fields2="a"',
+    'RelationType1=2',
+    'RelationType2=4',
+    'Cardinarity1="P"',
+    'Cardinarity2="Z"',
+    'Position="Main",0,1,1,1,R,R,""',
+    '',
+    '[Shape]',
+    'PName="sh"',
+    'ShapeType="rect"',
+    'Position="Main",40,40',
+    '',
+    '[Line]',
+    'PName="l"',
+    'Position="Main",50,50',
+    '',
+    '[Comment]',
+    'PName="c"',
+    'Position="Main",60,60',
+    'Width=10',
+    'Height=10',
+    '',
+    '[Bogus]',
+    'Whatever=1',
+    'Position="Main",70,70',
+    '',
+  ].join('\n');
+}
+
+/** The five byte fixtures, as modules: their bytes are written to a temporary `.a5er` per test. */
+const BYTE_FIXTURES = [enc03, enc04, enc05, hst02, hst05] as const;
+
+/**
+ * One materialised document of a registered fixture, with a label for the failure message.
+ *
+ * `basis` names where the bytes came from, so a failing case says which fixture and which member of a
+ * generated family it is.
+ */
+interface DocumentCase {
+  readonly label: string;
+  readonly path: string;
+}
+
+/**
+ * Fixture classes this file can turn into a `path`.
+ *
+ * `synthetic` is staged by id through `tests/helpers/stage.ts`; `bytes` and `generated` are written
+ * from the modules that own them (`tests/fixtures/bytes/*`, `tests/helpers/generated.ts`). The other
+ * two registered classes have no bytes to write at all: `injected` (`res-02`) is an injected short
+ * read whose evidence is a fabricated `SourceHandle`, and `catalog-wide` (`imm-01`) is a property of
+ * the whole catalog rather than a document. The coverage test below fails if a fixture appears in a
+ * class this list does not decide about, so the basis can never silently shrink.
+ */
+const MATERIALISABLE_CLASSES: readonly string[] = ['synthetic', 'bytes', 'generated'];
+
+/**
+ * Every registered fixture document this file can materialise, one case per `.a5er` file.
+ *
+ * The set is read from the registry and the generators at run time — nothing is registered here, no
+ * case is a synthetic expectation and no number is pinned. With the registry of this commit that is
+ * 39 `synthetic` fixtures, 5 `bytes` fixtures, the 8 documents of the 4 `generated` builders, and the
+ * 200 seeded `fuzz-01` mutants: 252 documents. `res-02` and `imm-01` cannot become a path (see
+ * `MATERIALISABLE_CLASSES`) and are named in the coverage test rather than skipped in silence.
+ */
+function eachRegisteredDocument(probe: (document: DocumentCase) => void): void {
+  for (const spec of FIXTURES) {
+    if (spec.fixtureClass !== 'synthetic') continue;
+    withFixture(spec.id, (path) => probe({ label: spec.id, path }));
+  }
+
+  withFiles(
+    BYTE_FIXTURES.map((fixture) => ({ name: `${fixture.ID}.a5er`, bytes: fixture.BYTES })),
+    (paths) => {
+      for (const [index, path] of paths.entries()) {
+        probe({ label: BYTE_FIXTURES[index]?.ID ?? `bytes:${String(index)}`, path });
+      }
+    },
+  );
+
+  for (const [id, build] of Object.entries(GENERATED_BUILDERS)) {
+    withFiles(build(), (paths) => {
+      for (const path of paths) probe({ label: `${id}:${basename(path)}`, path });
+    });
+  }
+
+  // `fuzz-01` is 200 seeded mutations of `fmt-01`; every mutant is a whole document, so every one is
+  // a case of its own rather than a single sample of the family.
+  const staged = stage('fmt-01');
+  try {
+    const mutants = buildFuzzMutants(readFileSync(staged.path));
+    withFiles(
+      mutants.map((mutant) => ({
+        name: `fuzz-01-${String(mutant.index)}.a5er`,
+        bytes: mutant.bytes,
+      })),
+      (paths) => {
+        for (const [index, path] of paths.entries()) {
+          probe({ label: `fuzz-01:${String(index)}`, path });
+        }
+      },
+    );
+  } finally {
+    staged.cleanup();
+  }
 }
 
 /** The indexes envelope of a path, with an optional selected entity. */
@@ -404,6 +684,25 @@ describe('indexes JSON — canonical records (§6.1, §8.3)', () => {
       expect(record.columns.every((column) => column.origin === 'declared')).toBe(true);
       expect(record.elementsSeen).toBe(SPEC_INDEXINFO_ELEMENTS);
       expect(record.span).toEqual({ sectionIndex: 2, startLine: 13, endLine: 13, keyLine: 13 });
+
+      // The same facet on the other entity: a single-column primary record (`orders_ix1`, line 20).
+      const orders = entityOf(document, 'orders');
+      const single = requireAt(orders.indexes.canonical, 0);
+
+      expect(orders.indexes.canonical).toHaveLength(1);
+      expect(orders.indexes.legacy).toHaveLength(0);
+      expect(orders.indexes.legacyOptions).toHaveLength(0);
+      expect(orders.indexes.primarySource).toBe('canonical');
+      expect(single.name.value).toBe('orders_ix1');
+      expect(single.name.raw).toBe('"orders_ix1"');
+      expect(single.role).toBe('primary');
+      expect(single.columns.map((column) => column.value)).toEqual(['user_id']);
+      expect(single.columns.map((column) => column.raw)).toEqual(['user_id']);
+      expect(single.uniqueness?.value).toBe('non-unique');
+      expect(single.uniquenessToken).toBe('0');
+      expect(single.elementsSeen).toBe(SPEC_INDEXINFO_ELEMENTS);
+      expect(single.span).toEqual({ sectionIndex: 3, startLine: 20, endLine: 20, keyLine: 20 });
+      expect(orders.span).toEqual({ sectionIndex: 3, startLine: 17, endLine: 17, keyLine: 17 });
     });
   });
 
@@ -1206,94 +1505,108 @@ describe('indexes JSON — envelope contract (§8.1–§8.3, §8.5)', () => {
     }
   });
 
-  it('T-29a reports the same shared members as `inspect` for the same bytes', () => {
-    const fixtureIds = [
-      'fmt-01',
-      'fmt-02',
-      'fmt-03',
-      'fmt-04',
-      'fmt-05',
-      'val-02',
-      'sem-04',
-      'sem-05',
-      'sem-06',
-      'sem-08',
-      'txt-01',
-    ] as const;
+  it('T-29a reports the same shared members as `inspect` for every registered fixture', () => {
+    // Every materialisable registered fixture and every document of a generated family: the ids and
+    // the case count are read from the registry and the generators, never pinned here.
+    let verified = 0;
 
-    for (const id of fixtureIds) {
-      withFixture(id, (path) => {
-        const document = indexesOf(path);
-        const inspect = inspectOf(path);
+    eachRegisteredDocument(({ label, path }) => {
+      const document = indexesOf(path);
+      const inspect = inspectOf(path);
 
-        // Same path string, same limits; the projection neither adds nor drops a member.
-        expect(document.source).toEqual(inspect.source);
-        expect(document.limits).toEqual(inspect.limits);
-        expect(document.unsupported).toEqual(inspect.unsupported);
-        expect(document.diagnostics).toEqual(inspect.diagnostics);
-        expect(document.completeness).toEqual(inspect.completeness);
-        expect(document.status).toBe(inspect.status);
-        expect(document.source?.path).toBe(path);
-      });
-    }
+      // Same path string, same limits, same admission outcome — and for the failed arm the same
+      // three nulls: the projection neither adds nor drops a member on either arm.
+      expect(document.source, label).toEqual(inspect.source);
+      expect(document.limits, label).toEqual(inspect.limits);
+      expect(document.unsupported, label).toEqual(inspect.unsupported);
+      expect(document.diagnostics, label).toEqual(inspect.diagnostics);
+      expect(document.completeness, label).toEqual(inspect.completeness);
+      expect(document.status, label).toBe(inspect.status);
+      if (document.status === 'failed') {
+        expect(document.source, label).toBeNull();
+        expect(document.result, label).toBeNull();
+        expect(document.completeness, label).toBeNull();
+      } else {
+        expect(document.source?.path, label).toBe(path);
+      }
+      verified += 1;
+    });
+
+    expect(verified).toBe(expectedDocumentCases());
   });
 
-  it('T-30 publishes each entity’s index records deep-equal to `inspect`’s', () => {
-    const fixtureIds = [
-      'fmt-01',
-      'fmt-02',
-      'fmt-03',
-      'fmt-04',
-      'fmt-05',
-      'val-02',
-      'sem-04',
-      'sem-05',
-      'sem-06',
-      'sem-08',
-      'txt-01',
-    ] as const;
+  it('T-30 publishes each entity’s index records deep-equal to `inspect`’s, for every registered fixture', () => {
+    // The same set as T-29a. A failed arm is asserted as such and never asked for entities it cannot
+    // have; a read arm with no entities keeps the (empty) row list and still checks `objects`.
+    let verified = 0;
+    let readArms = 0;
+    let readArmsWithEntities = 0;
+    let failedArms = 0;
 
-    for (const id of fixtureIds) {
-      withFixture(id, (path) => {
-        const document = indexesOf(path);
-        const inspect = inspectOf(path);
-        const result = readOf(document).result;
-        const objects = inspectObjectsOf(inspect);
+    eachRegisteredDocument(({ label, path }) => {
+      const document = indexesOf(path);
+      const inspect = inspectOf(path);
 
-        // The rows are exactly the entity objects, in `schema.objects` order: the gaps are the views
-        // and the subtypes, and no position is renumbered (§8.2).
-        const entityPositions = objects.flatMap((_, objectIndex) =>
-          inspectObjectAt(inspect, objectIndex).kind === 'entity' ? [objectIndex] : [],
-        );
-        expect(result.entities.map((entity) => entity.objectIndex)).toEqual(entityPositions);
+      if (document.result === null) {
+        failedArms += 1;
+        expect(document.status, label).toBe('failed');
+        expect(inspect.schema, label).toBeNull();
+        return;
+      }
 
-        for (const entity of result.entities) {
-          const object = inspectObjectAt(inspect, entity.objectIndex);
+      readArms += 1;
+      const result = document.result;
+      const objects = inspectObjectsOf(inspect);
 
-          expect(object.kind).toBe('entity');
-          expect(entity.sectionIndex).toBe(object.sectionIndex);
-          expect(entity.span).toEqual(object.span);
-          // Every copied span is a one-line span: `startLine`, `endLine` and `keyLine` agree, and
-          // `keyLine` is the line the token was read from (§6.1, §8.2).
-          expect(entity.span.startLine).toBe(entity.span.keyLine);
-          expect(entity.span.endLine).toBe(entity.span.keyLine);
-          expect(entity.pname).toBe(object.pname === null ? null : object.pname.value);
-          expect(entity.lname).toBe(object.lname === null ? null : object.lname.value);
-          // Deep-equal, deliberately not reference-equal: the records are re-created per call.
-          expect(entity.indexes).toEqual(object.indexes);
-          expect(entity.indexes).not.toBe(object.indexes);
-          for (const record of [
-            ...entity.indexes.canonical,
-            ...entity.indexes.legacy,
-            ...entity.indexes.legacyOptions,
-          ]) {
-            expect(record.span.startLine).toBe(record.span.keyLine);
-            expect(record.span.endLine).toBe(record.span.keyLine);
-            expect(record.span.sectionIndex).toBe(entity.sectionIndex);
-          }
+      // The rows are exactly the entity objects, in `schema.objects` order: the gaps are the views
+      // and the subtypes, and no position is renumbered (§8.2).
+      const entityPositions = objects.flatMap((_, objectIndex) =>
+        inspectObjectAt(inspect, objectIndex).kind === 'entity' ? [objectIndex] : [],
+      );
+      expect(
+        result.entities.map((entity) => entity.objectIndex),
+        label,
+      ).toEqual(entityPositions);
+      expect(result.objects.entity, label).toBe(entityPositions.length);
+      if (result.entities.length > 0) readArmsWithEntities += 1;
+
+      for (const entity of result.entities) {
+        const object = inspectObjectAt(inspect, entity.objectIndex);
+
+        expect(object.kind, label).toBe('entity');
+        expect(entity.sectionIndex, label).toBe(object.sectionIndex);
+        expect(entity.span, label).toEqual(object.span);
+        // Every copied span is a one-line span: `startLine`, `endLine` and `keyLine` agree, and
+        // `keyLine` is the line the token was read from (§6.1, §8.2).
+        expect(entity.span.startLine, label).toBe(entity.span.keyLine);
+        expect(entity.span.endLine, label).toBe(entity.span.keyLine);
+        expect(entity.pname, label).toBe(object.pname === null ? null : object.pname.value);
+        expect(entity.lname, label).toBe(object.lname === null ? null : object.lname.value);
+        // Deep-equal, deliberately not reference-equal: the records are re-created per call.
+        expect(entity.indexes, label).toEqual(object.indexes);
+        expect(entity.indexes, label).not.toBe(object.indexes);
+        for (const record of [
+          ...entity.indexes.canonical,
+          ...entity.indexes.legacy,
+          ...entity.indexes.legacyOptions,
+        ]) {
+          expect(record.span.startLine, label).toBe(record.span.keyLine);
+          expect(record.span.endLine, label).toBe(record.span.keyLine);
+          expect(record.span.sectionIndex, label).toBe(entity.sectionIndex);
         }
-      });
-    }
+      }
+
+      verified += 1;
+    });
+
+    const expected = expectedDocumentCases();
+    expect(verified + failedArms).toBe(expected);
+    expect(readArms + failedArms).toBe(expected);
+    // Not every registered document is a diagram with entities: the empty family, the limit refusals
+    // and the byte fixtures contribute failed or entity-less read arms. The count is stated from what
+    // the corpus actually is, never assumed.
+    expect(readArms).toBeGreaterThan(0);
+    expect(readArmsWithEntities).toBeGreaterThan(0);
   });
 
   it('T-17 relays the diagnostic codes `inspect` reports, adding none', () => {
@@ -1433,6 +1746,379 @@ describe('indexes JSON — envelope contract (§8.1–§8.3, §8.5)', () => {
     // The huge values survive whole: the name and the list are not truncated by the encoder.
     expect(chunks.join('').includes(longName)).toBe(true);
     expect(document.result?.entities[0]?.indexes.canonical[0]?.columns).toHaveLength(nameLength);
+  });
+});
+
+describe('indexes JSON — registered-fixture coverage (P2-3)', () => {
+  it('P2-3 reaches every registered fixture, or names the two that have no document', () => {
+    const registered = FIXTURES.map((spec) => spec.id).sort();
+    const materialisable = FIXTURES.filter((spec) =>
+      MATERIALISABLE_CLASSES.includes(spec.fixtureClass),
+    );
+    const withoutDocument = FIXTURES.filter(
+      (spec) => !MATERIALISABLE_CLASSES.includes(spec.fixtureClass),
+    );
+
+    // The registered fixtures with no `.a5er` bytes to write, named rather than skipped in silence.
+    expect(withoutDocument.map((spec) => spec.id).sort()).toEqual(['imm-01', 'res-02']);
+    expect(materialisable.length + withoutDocument.length).toBe(registered.length);
+
+    // Each materialisable class has exactly one source in this file, and it covers the whole class:
+    // a fixture added to `bytes` or `generated` without its module fails here instead of shrinking
+    // T-29a/T-30 without a failed assertion.
+    const byteIds = FIXTURES.filter((spec) => spec.fixtureClass === 'bytes')
+      .map((spec) => spec.id)
+      .sort();
+    expect(BYTE_FIXTURES.map((fixture) => fixture.ID).sort()).toEqual(byteIds);
+
+    const generatedIds = FIXTURES.filter((spec) => spec.fixtureClass === 'generated')
+      .map((spec) => spec.id)
+      .sort();
+    expect([...Object.keys(GENERATED_BUILDERS), FUZZ_ID].sort()).toEqual(generatedIds);
+
+    const syntheticIds = FIXTURES.filter((spec) => spec.fixtureClass === 'synthetic')
+      .map((spec) => spec.id)
+      .sort();
+    expect(syntheticIds.length).toBeGreaterThan(0);
+
+    // The document count is derived, never pinned: generated families and the fuzz mutants are
+    // multi-file, so it exceeds the id count.
+    expect(expectedDocumentCases()).toBeGreaterThan(materialisable.length);
+    expect(expectedDocumentCases()).toBe(
+      syntheticIds.length +
+        byteIds.length +
+        Object.values(GENERATED_BUILDERS).reduce((total, build) => total + build().length, 0) +
+        FUZZ_MUTANTS,
+    );
+  });
+});
+
+describe('indexes JSON — fail-closed classification guard (P2-1)', () => {
+  /** The kinds `allKindsDocument()` declares, in file order — read off its headers, not off output. */
+  const ALL_KINDS = [
+    'Manager',
+    'Entity',
+    'View',
+    'Subtype',
+    'Relation',
+    'Shape',
+    'Line',
+    'Comment',
+    'unknown',
+  ] as const;
+
+  it('P2-1 verifies decoded indexes on every classified kind, listed or not', () => {
+    withInline(allKindsDocument(), (path) => {
+      const input = loadedOf(path);
+
+      expect(input.classification.sections.map((section) => section.kind)).toEqual([...ALL_KINDS]);
+      // Every one of these kinds is legitimate: the healthy document builds without a throw.
+      expect(() => indexesOf(path)).not.toThrow();
+
+      // Breaking any one of them — the manager, the entity, the view, the subtype, the relation, the
+      // unmodelled sections, or the `unknown` section — must fail the whole document, whether or not
+      // that section ever becomes a row.
+      for (const section of input.classification.sections) {
+        expect(
+          buildBroken(input, path, section.index, { omitIndexes: true }),
+          `section ${String(section.index)} (${section.kind})`,
+        ).toThrow(/indexes envelope: decoded indexes for section \d+ is missing/);
+      }
+    });
+  });
+
+  it('P2-1 verifies an entity the selection drops as well as the one it keeps', () => {
+    const text = inlineDocument(
+      '21',
+      ...MANAGER_BLOCK,
+      '[Entity]',
+      'PName="one"',
+      INLINE_FIELD,
+      'IndexInfo="ix1",0,"a",""',
+      'Position="Main",10,10',
+      '',
+      '[Entity]',
+      'PName="two"',
+      INLINE_FIELD,
+      'IndexInfo="ix2",0,"a",""',
+      'Position="Main",20,20',
+    );
+
+    withInline(text, (path) => {
+      const input = loadedOf(path);
+      const selection = selectIndexesEntity(input.semantics.identities, 'one');
+      if (selection.kind !== 'selected') throw new Error('expected `one` to be selected');
+      const context = { name: 'one', identity: selection.identity };
+
+      // The healthy document lists one row with the selection and two without it.
+      expect(readOf(indexesOf(path, context)).result.entities.map((row) => row.pname)).toEqual([
+        'one',
+      ]);
+      expect(readOf(indexesOf(path)).result.entities.map((row) => row.pname)).toEqual([
+        'one',
+        'two',
+      ]);
+
+      // The dropped entity is not exempt: a projection that only checked its own rows would miss it.
+      expect(buildBroken(input, path, 3, { omitIndexes: true }, context)).toThrow(
+        /indexes envelope: decoded indexes for section 3 is missing/,
+      );
+      // And so is the kept one, with or without a selection.
+      expect(buildBroken(input, path, 2, { omitIndexes: true }, context)).toThrow(
+        /indexes envelope: decoded indexes for section 2 is missing/,
+      );
+      expect(buildBroken(input, path, 2, { omitIndexes: true })).toThrow(
+        /indexes envelope: decoded indexes for section 2 is missing/,
+      );
+    });
+  });
+
+  it('P2-1 refuses an off-union section kind instead of skipping it', () => {
+    withInline(allKindsDocument(), (path) => {
+      const input = loadedOf(path);
+
+      // A kind outside `SectionKind` cannot come from a file (`[Bogus]` is `unknown`, above); it can
+      // only arrive through an untyped boundary, and it must throw rather than fall into `default`.
+      expect(buildBroken(input, path, 2, { kind: 'Bogus' })).toThrow(
+        /unexpected section kind of section 2: Bogus/,
+      );
+      expect(buildBroken(input, path, 1, { kind: 'NotASection' })).toThrow(
+        /unexpected section kind of section 1: NotASection/,
+      );
+    });
+  });
+
+  it('P2-1 accepts empty record sets and ordinary non-object sections, with and without a selection', () => {
+    // A document of nothing but views: two legal zero-record sections and no entity at all.
+    withFixture('sem-06', (path) => {
+      const document = indexesOf(path);
+      expect(readOf(document).result.objects).toEqual({ entity: 0, view: 2, subtype: 0 });
+      expect(readOf(document).result.entities).toEqual([]);
+    });
+
+    // A subtype-only gap and an entity with no records.
+    withFixture('sem-05', (path) => {
+      expect(readOf(indexesOf(path)).result.objects).toEqual({ entity: 1, view: 0, subtype: 1 });
+    });
+    withFixture('fmt-04', (path) => {
+      const row = requireAt(readOf(indexesOf(path)).result.entities, 0);
+      expect(row.indexes.canonical).toEqual([]);
+      expect(row.indexes.legacy).toEqual([]);
+      expect(row.indexes.legacyOptions).toEqual([]);
+    });
+
+    // Manager, relation, shape, line and comment beside one entity, whole-diagram and selected.
+    withInline(allKindsDocument(), (path) => {
+      const whole = readOf(indexesOf(path)).result;
+      expect(whole.objects).toEqual({ entity: 1, view: 1, subtype: 1 });
+      expect(whole.entities.map((row) => row.pname)).toEqual(['e']);
+
+      const selection = selectIndexesEntity(identitiesOf(path), 'e');
+      if (selection.kind !== 'selected') throw new Error('expected `e` to be selected');
+      const selected = resultOf(indexesOf(path, { name: 'e', identity: selection.identity }));
+      expect(selected.selection).toEqual({ name: 'e', sectionIndex: 2 });
+      expect(selected.entities.map((row) => row.pname)).toEqual(['e']);
+      expect(selected.objects).toEqual(whole.objects);
+    });
+  });
+
+  it('P2-1 keeps a legitimate `unknown` section and its unsupported retention', () => {
+    withInline(allKindsDocument(), (path) => {
+      const document = indexesOf(path);
+      const inspect = inspectOf(path);
+
+      // `[Bogus]` is classified as `unknown`, which is a kind, not a defect: its keys stay
+      // `unsupported` evidence and not one diagnostic is invented (§9.1).
+      expect(document.status).toBe('ok');
+      expect(document.unsupported).toEqual(inspect.unsupported);
+      expect(document.unsupported.map((entry) => entry.kind)).toContain('unknown-section');
+      expect(document.unsupported.filter((entry) => entry.sectionKind === 'unknown')).toHaveLength(
+        3,
+      );
+      expect(codesOf(document)).toEqual(codesOf(inspect));
+    });
+  });
+});
+
+describe('indexes JSON — selection identity consistency (P2-2)', () => {
+  /** A hand-built identity: the builder must refuse answers the walk itself would never give. */
+  function identityOf(
+    pname: string,
+    sectionIndex: number,
+    kind: ObjectKind = 'Entity',
+  ): ObjectIdentity {
+    return { pname, kind, sectionIndex, sectionHeader: `[${kind}]`, spans: [], placements: 0 };
+  }
+
+  it('P2-2 accepts the answer `selectIndexesEntity()` produced', () => {
+    withFixture('fmt-01', (path) => {
+      const selection = selectIndexesEntity(identitiesOf(path), 'users');
+      if (selection.kind !== 'selected') throw new Error('expected `users` to be selected');
+
+      const document = resultOf(indexesOf(path, { name: 'users', identity: selection.identity }));
+
+      expect(document.selection).toEqual({ name: 'users', sectionIndex: 2 });
+      expect(document.entities.map((row) => row.pname)).toEqual(['users']);
+      // §5.2: the walk's own answers are untouched — case, last-wins and ambiguity all unchanged.
+      expect(selectIndexesEntity(identitiesOf(path), 'USERS')).toEqual({ kind: 'none' });
+    });
+  });
+
+  it('P2-2 refuses an identity from another document that reuses a section number', () => {
+    withFixture('fmt-01', (path) => {
+      // Section 2 of fmt-01 declares `users`; an identity naming `ghost` there is not this document's
+      // answer, even though the operand and the identity agree with each other.
+      expect(buildWithSelection(path, { name: 'ghost', identity: identityOf('ghost', 2) })).toThrow(
+        /indexes envelope: the identity for section 2 is not the name the section declares/,
+      );
+    });
+  });
+
+  it('P2-2 refuses a view or subtype identity, and an entity identity pointing at one', () => {
+    withFixture('fmt-01', (path) => {
+      // `active_users` is a view (section 5); `indexes` answers for entities only.
+      expect(
+        buildWithSelection(path, {
+          name: 'active_users',
+          identity: identityOf('active_users', 5, 'View'),
+        }),
+      ).toThrow(/indexes envelope: a View has no index record/);
+
+      // An identity that claims `Entity` for the view's section is just as inconsistent.
+      expect(
+        buildWithSelection(path, {
+          name: 'active_users',
+          identity: identityOf('active_users', 5),
+        }),
+      ).toThrow(/indexes envelope: section 5 is a View, not an Entity/);
+    });
+
+    withFixture('sem-05', (path) => {
+      expect(
+        buildWithSelection(path, {
+          name: 'unknown_membership',
+          identity: identityOf('unknown_membership', 3, 'Subtype'),
+        }),
+      ).toThrow(/indexes envelope: a Subtype has no index record/);
+    });
+  });
+
+  it('P2-2 refuses an operand that is not the identity’s name', () => {
+    withFixture('fmt-01', (path) => {
+      // Both names exist; the pair is what is wrong. `orders` is section 3, not 2.
+      expect(
+        buildWithSelection(path, { name: 'orders', identity: identityOf('users', 2) }),
+      ).toThrow(/indexes envelope: the operand for section 2 does not match the identity's name/);
+    });
+  });
+
+  it('P2-2 refuses a section number the document does not have', () => {
+    withFixture('fmt-01', (path) => {
+      expect(
+        buildWithSelection(path, { name: 'users', identity: identityOf('users', 99) }),
+      ).toThrow(/indexes envelope: section 99 is missing from the classification/);
+    });
+  });
+
+  it('P2-2 refuses a selected section whose `PName` is absent', () => {
+    // Absent `PName`: a legal entity for whole-diagram display, with no identity to select.
+    const absent = inlineDocument(
+      '21',
+      ...MANAGER_BLOCK,
+      '[Entity]',
+      INLINE_FIELD,
+      'IndexInfo="ix",0,"a",""',
+      'Position="Main",10,10',
+    );
+
+    withInline(absent, (path) => {
+      const document = resultOf(indexesOf(path));
+      expect(document.entities.map((row) => row.pname)).toEqual([null]);
+      expect(selectIndexesEntity(identitiesOf(path), 'anything')).toEqual({ kind: 'none' });
+      expect(
+        buildWithSelection(path, { name: 'anything', identity: identityOf('anything', 2) }),
+      ).toThrow(/indexes envelope: section 2 declares no usable PName to select/);
+    });
+  });
+
+  it('P2-2 refuses a selected section whose `PName` did not decode', () => {
+    // An unterminated quote still yields a value (`"broken` keeps its quote), so the token cannot be
+    // made uninterpretable from a file: `PName` is a plain string in the registry. The branch is
+    // therefore proved in memory — the same branch an absent `PName` takes, reached the other way.
+    const text = inlineDocument(
+      '21',
+      ...MANAGER_BLOCK,
+      '[Entity]',
+      'PName="e"',
+      INLINE_FIELD,
+      'Position="Main",10,10',
+    );
+
+    withInline(text, (path) => {
+      const input = loadedOf(path);
+      // The healthy document selects the entity, so only the decoding is what fails below.
+      expect(buildWithSelection(path, { name: 'e', identity: identityOf('e', 2) })).not.toThrow();
+      expect(
+        buildBroken(
+          input,
+          path,
+          2,
+          { dropPnameDecoding: true },
+          { name: 'e', identity: identityOf('e', 2) },
+        ),
+      ).toThrow(/indexes envelope: section 2 declares no usable PName to select/);
+    });
+  });
+
+  it('P2-2 keeps a declared empty `PName` selectable by the empty operand', () => {
+    const text = inlineDocument(
+      '21',
+      ...MANAGER_BLOCK,
+      '[Entity]',
+      'PName=""',
+      INLINE_FIELD,
+      'IndexInfo="ix",0,"a",""',
+      'Position="Main",10,10',
+    );
+
+    withInline(text, (path) => {
+      const selection = selectIndexesEntity(identitiesOf(path), '');
+      if (selection.kind !== 'selected') throw new Error('expected the empty name to be selected');
+
+      const document = resultOf(indexesOf(path, { name: '', identity: selection.identity }));
+      expect(document.selection).toEqual({ name: '', sectionIndex: 2 });
+      expect(document.entities.map((row) => row.pname)).toEqual(['']);
+    });
+  });
+
+  it('P2-2 keeps last-wins selection and refuses an identity built from an earlier `PName`', () => {
+    const text = inlineDocument(
+      '21',
+      ...MANAGER_BLOCK,
+      '[Entity]',
+      'PName="old"',
+      'PName="new"',
+      INLINE_FIELD,
+      'IndexInfo="ix",0,"a",""',
+      'Position="Main",10,10',
+    );
+
+    withInline(text, (path) => {
+      const selection = selectIndexesEntity(identitiesOf(path), 'new');
+      if (selection.kind !== 'selected') throw new Error('expected `new` to be selected');
+
+      const document = resultOf(indexesOf(path, { name: 'new', identity: selection.identity }));
+      expect(document.selection).toEqual({ name: 'new', sectionIndex: 2 });
+      expect(document.entities.map((row) => row.pname)).toEqual(['new']);
+      expect(requireAt(document.entities, 0).span.keyLine).toBe(8);
+
+      // The earlier declaration is not the section's name any more (§4.2 last-wins).
+      expect(buildWithSelection(path, { name: 'old', identity: identityOf('old', 2) })).toThrow(
+        /indexes envelope: the identity for section 2 is not the name the section declares/,
+      );
+      // And the walk never offers it either.
+      expect(selectIndexesEntity(identitiesOf(path), 'old')).toEqual({ kind: 'none' });
+    });
   });
 });
 
