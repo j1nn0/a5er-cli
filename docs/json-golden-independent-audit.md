@@ -62,7 +62,7 @@ on every run, not transcribed into the program.
 
 | id | golden | verified at |
 |---|---|---|
-| `idx-02` … `idx-06` | `tests/fixtures/json-goldens/<id>.expected.json` | commit `fe475a0d66bbdc234315e74a092dbcba81f809a4` (the WU-3 commit), re-run on the HEAD of PR #61 |
+| `idx-02` … `idx-06` | `tests/fixtures/json-goldens/<id>.expected.json` | the goldens first landed in `fe475a0d66bbdc234315e74a092dbcba81f809a4` and have not changed since; every run recorded below is against the HEAD of PR #61 |
 
 `source.path` in each golden is the scrubbed `<tmp>/<id>.a5er` and `tool.version` is the literal
 `<package-version>`; both are envelope conventions (`docs/json-golden-provenance.md`, "The one
@@ -284,19 +284,93 @@ duplicate ordinal, so no `V_PK_ORDER_CONFLICT` and no `partial`/`indeterminate` 
 ## 11. Comparison method and result
 
 The checker builds the whole envelope from the fixture bytes and then compares it with the committed
-golden:
+golden, with three rules that are enforced in code rather than described here:
 
-- objects are compared by key **set** (a member present on one side only is a difference), arrays by
-  index and length, scalars by `JSON.stringify` equality — so a reordered array, a missing member or
-  a changed value all fail;
-- exactly two paths are masked, both declared in §12 with their reason: `.diagnostics[*].message` and
-  `.diagnostics[*].details`.
+- **Strict JSON types, never coerced.** Six kinds are distinguished — `null`, array, non-array
+  object, string, number, boolean (`kindOf`). A type that differs between the two sides is a
+  difference and the descent stops there, so an array on one side and an object on the other can
+  never be read as "empty array vs empty object".
+- **Objects by exact key set, arrays by length and order, scalars by identity.** Every object is
+  compared in both directions (`compareObject`), so a member present on one side only fails; arrays
+  are compared element by element in order (`compare`), so a dropped, duplicated or reordered element
+  fails.
+- **One exclusion, by position in the JSON hierarchy.** `compareEnvelope` routes exactly the
+  envelope's own `diagnostics` member to `compareDiagnostics`; inside that array, an element's
+  `message` value is excluded. Nothing is excluded by matching a *string path*, so a key that merely
+  spells a path — `"diagnostics[0].message"` at the top level — is an ordinary member and fails
+  unless both sides have it (negative case E).
 
-Result: **5 of 5 identical**, 5,399 audited leaves in total (`idx-02` 892, `idx-03` 536,
-`idx-04` 1,345, `idx-05` 591, `idx-06` 2,035), exit status `0`. Appendix C is the recorded run.
+The excluded member is still checked, and so is everything around it: each diagnostic must carry
+exactly `JsonDiagnostic`'s six members (`code`, `severity`, `message`, `details`, `span`,
+`construct`), `message` must exist and be a `string`, `details` must exist and be a **non-null,
+non-array object** whose values are all `DiagnosticDetail`
+(`string | number | boolean | null`), and the array's length and order are compared. `details` itself
+is **not** excluded any more: the six codes this corpus produces have fixture-derivable members, and
+the audit compares the record's key set and every value. `code`, `severity`, `span` and `construct`
+are compared exactly as before.
 
-Three disagreements appeared before the audit settled, and in all three the **audit's rule reading**
-was wrong, not the golden; each was re-derived from the specification before the rule was changed:
+The excluded value is the diagnostic's English sentence. §11 fixes the code, its severity and its
+disposition, and §12 rule 1 keeps file text out of the sentence and puts it in `details`; no
+specification document states the sentence, so deriving it independently could only mean inventing
+prose. Its existence and type are the auditable facts and they *are* checked.
+
+### Measured counts
+
+The numbers below come from the comparator's own counters (the `COUNTS` line of Appendix C), not from
+a hand count. The previous revision of this document quoted "5,399 audited leaves" for what was in
+fact *derived* leaves; the split is now explicit, and `details` — previously excluded — is included
+in the compared total.
+
+| measure | value | what it counts |
+|---|---|---|
+| derived-JSON leaves | **5,399** | every scalar leaf in the five derived envelopes (`countLeaves`), per fixture 892 / 536 / 1,345 / 591 / 2,035 |
+| value-compared leaves | **5,399** | leaves whose value was compared: all of the above, `details` values included |
+| excluded values | **20** | every `diagnostics[i].message`; the derived document does not carry the sentence, so none of them is a derived leaf — the 20 are golden-side values |
+| existence/type-only members | **20** | those same `message` members: present, and `string` |
+| `details` members compared | **47** | every key and value of the 20 `details` records (2–3 members each) |
+| diagnostics compared | **20** | count and order: 6 in `idx-02`, 10 in `idx-04`, 4 in `idx-05`, none in `idx-03`/`idx-06` |
+
+**Exclusion scope, in one sentence:** only the *value* of `diagnostics[i].message`, on an element of
+the envelope's own `diagnostics` array, is not compared; its existence and `string` type are, and
+every other member of the document — `details` in full — is compared strictly.
+
+Result: **5 of 5 identical**, exit status `0`. Appendix C is the recorded run.
+
+### Negative cases (the checker is run against mutated *copies*)
+
+The same checker, pointed at a throwaway directory of the five goldens with one mutation each
+(`--goldens=<dir>`; the fixtures are always the committed bytes, so only the golden side can move).
+Every case below was run; the "observed" column is the exit status and the first difference the
+checker printed.
+
+| case | mutation | observed |
+|---|---|---|
+| A (control) | none | exit `0`, `AUDIT PASS` |
+| B | `schema.relations` `[]` → `{"unexpected":true}` | exit `1`, `$.schema.relations: type array in derived vs object in golden` |
+| C | `diagnostics` `[]` → `{}` (`idx-03`) | exit `1`, `$.diagnostics: type array in derived vs object in golden` |
+| D | `schema.manager` object → `[]` | exit `1`, `$.schema.manager: type object in derived vs array in golden` |
+| E | add a top-level key literally named `"diagnostics[0].message"` | exit `1`, `$.diagnostics[0].message: missing in derived` — the literal key is an ordinary member, not an exclusion |
+| F | delete `diagnostics[0].message` | exit `1`, `$.diagnostics[0]: golden members code,construct,details,severity,span are not exactly code,construct,details,message,severity,span` |
+| G | `diagnostics[0].message` → number | exit `1`, `$.diagnostics[0].message: type number in golden, expected string` |
+| H | delete `diagnostics[0].details` | exit `1`, member-set difference |
+| I | `diagnostics[0].details` → `null` | exit `1`, `$.diagnostics[0].details: type object in derived vs null in golden, expected a non-null, non-array object` |
+| J | `diagnostics[0].details` → `[]` | exit `1`, `$.diagnostics[0].details: type object in derived vs array in golden, expected a non-null, non-array object` |
+| K | extra member on `diagnostics[0]` | exit `1`, `$.diagnostics[0]: golden members … are not exactly code,construct,details,message,severity,span` |
+| L | delete an element of a non-empty array (`positions[0]`) | exit `1`, `$.schema.objects[0].positions: length 1 in derived vs 0 in golden` |
+| M | delete `diagnostics[1].construct` | exit `1`, member-set difference |
+| N | mutate an existing `details` value (`key` → `"IndexOption"`) | exit `1`, `$.diagnostics[0].details.key: derived="Index" golden="IndexOption"` |
+| O | `details` value of a forbidden type (`object`) | exit `1`, `$.diagnostics[0].details.object: golden value {"nested":1} is not a DiagnosticDetail (string\|number\|boolean\|null)` plus the key-set difference |
+| P | reorder `diagnostics` (swap elements 0 and 1) | exit `1`, 16 differences (each swapped element's members) |
+| Q | duplicate a `diagnostics` element | exit `1`, `$.diagnostics: length 6 in derived vs 7 in golden` |
+| R | `diagnostics[0].code` → another code | exit `1`, `$.diagnostics[0].code: derived="S_LEGACY_KEY" golden="S_UNKNOWN_KEY"` |
+
+18 of 18 behaved as predicted (the 13 the review asked for, plus `details`-value, `details`-type,
+reorder, duplicate and `code` cases). No golden in the repository was modified for any of them.
+
+### Disagreements found while writing the audit
+
+Three rule readings, and one latent bug, were settled here; in every case the **audit's** reading was
+wrong, not the golden, and each was re-derived from the specification before the rule changed:
 
 1. `IndexInfo.columns[].raw` must be the declared slice (`a\Qb`), not the unescaped text — §6.1's
    list is split from the written element and §7.1 applies escapes to `value` (see §8).
@@ -307,6 +381,11 @@ was wrong, not the golden; each was re-derived from the specification before the
 3. `unsupported` records are ordered by position (§4.3), which is why `idx-05`'s
    `subtype-membership` (the line-18 header) sits between the line-15 and line-22 `unknown-key`
    records.
+4. **A latent bug this revision fixes:** the classifier diagnostics derived `details.section` with
+   `section.sectionHeader.slice(1, -1)`, but that field already holds the *unbracketed* header name
+   (`Entity`), so the slice produced `ntit`. It was invisible while `details` was masked. The
+   diagnostic now derives `section` from the unbracketed name directly, and because `details` is
+   compared in full, the bug could not survive a run (all 20 `details` values match the goldens).
 
 The oracle was also run against five **pre-existing** goldens that use only these constructs
 (`val-02`, `fmt-02`, `sem-05`, `sem-06`, `fmt-04`); see Appendix A. That run found two more gaps in
@@ -323,35 +402,40 @@ legacyOptions[],primarySource}`, `primaryKey`, `positions[]`, `effectiveColumns`
 `collisions`), `scalars[]`, `query`/`queryRaw`/`querySpan`, `lnameByComment`, `sharedMode`,
 `completeCategory`, `zOrder`, `membership`, `headerSpan`, `attributes[]`; `schema.pages[]`;
 `schema.pageReferences[]`; the six empty `schema` members; `unsupported[]`; every diagnostic's
-`code`, `severity`, `span` and `construct` plus their order; and `completeness`.
+`code`, `severity`, `details` (key set and every value), `span` and `construct`, plus the array's
+length and order and each element's exact six-member set; and `completeness`.
 
 Out of scope, with the reason:
 
 | path | why |
 |---|---|
-| `.diagnostics[*].message` | §11 fixes the code, its severity and its disposition, not the sentence. The text is the layer's own wording (`src/diagnostics/`), and no specification document states it, so an independent derivation could only copy it. |
-| `.diagnostics[*].details` | §12 rule 1 — "trusted codes, untrusted details": the `details` record is data the layer chooses, and no document enumerates it per code (only `E_LIMIT_BUDGET`'s three members are specified, in §10.5). The identifying facts a reader needs (`key`, `section`, `object`, `view`, `subtype`, `reason`) are themselves derived and asserted by `tests/json-indexes-fixtures.test.ts` (T-13, T-23), where they are part of the facet's point. |
+| the **value** of `.diagnostics[i].message` | §11 fixes the code, severity and disposition of a diagnostic, not the sentence, and §12 rule 1 keeps file text in `details`. No specification document states the sentence, so deriving it would mean inventing English. Its existence and `string` type *are* checked, as is the exact member set around it; see §11's measured counts (20 values, 20 existence/type-only members). No prose was invented for it. |
 | `tool.version` = `<package-version>` | a golden convention (`docs/json-golden-provenance.md`): the value is the manifest's, and the golden must not carry a release number. |
 | `source.path` = `<tmp>/<id>.a5er` | the staging directory is scrubbed by design; the golden cannot carry a real path. |
 | member **order** | the audit compares structure and values; byte order is what `tests/cli-byte-regression.test.ts` re-checks on every run by re-serialising the golden with `JSON.stringify` and comparing the CLI's stdout. |
 
 ## Appendix A — oracle self-check on pre-existing goldens
 
-`node audit.mjs --self-check` runs the same derivation on five committed goldens that predate WU-3
-and use only the constructs above. Recorded result:
+`node audit.mjs --self-check` runs the same derivation (and the same comparator) on five committed
+goldens that predate WU-3 and use only the constructs above. Recorded result:
 
 ```text
-val-02: IDENTICAL (audited paths); masked paths:
-fmt-02: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-sem-05: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-sem-06: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-fmt-04: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
+val-02: IDENTICAL; diagnostics 0; leaves derived 411, compared 411; excluded message values 0; existence+type-only members 0
+fmt-02: IDENTICAL; diagnostics 2; leaves derived 299, compared 299; excluded message values 2; existence+type-only members 2
+sem-05: IDENTICAL; diagnostics 1; leaves derived 407, compared 407; excluded message values 1; existence+type-only members 1
+sem-06: IDENTICAL; diagnostics 2; leaves derived 291, compared 291; excluded message values 2; existence+type-only members 2
+fmt-04: IDENTICAL; diagnostics 1; leaves derived 147, compared 147; excluded message values 1; existence+type-only members 1
+COUNTS documents 5; diagnostics 6 (count, order, members, code, severity, span, construct and details compared); derived leaves 1555; value-compared leaves 1555; excluded values 6 (every `message`, golden side only — the derived document does not carry the sentence); existence+type-only members 6 (those `message` members: present and `string`); `details` members compared 12
+EXCLUSION one member only: the value of `message` on each element of the envelope's own `diagnostics` array (existence and `string` type still checked). `details` is compared in full, every other member strictly; nothing else is excluded.
 ORACLE SELF-CHECK PASS — 5/5 goldens re-derived from the fixture bytes alone
 ```
 
 ## Appendix B — the checker
 
-Self-contained: `node:crypto` and `node:fs` only, no product import, no dependency.
+Self-contained: `node:crypto` and `node:fs` only, no product import, no dependency. `--self-check`
+runs the Appendix A set instead of the five `idx-*` fixtures; `--goldens=<dir>` points the comparison
+at a copy of the goldens, which is how §11's negative cases were run (the fixtures are always the
+committed bytes, so a mutation can only be on the golden side).
 
 ```js
 /**
@@ -370,7 +454,16 @@ import { readFileSync } from 'node:fs';
 
 const REPO = '/Users/jinno/Repos/j1nn0.github/a5er-cli/';
 const SYNTHETIC = `${REPO}tests/fixtures/synthetic/`;
-const GOLDENS = `${REPO}tests/fixtures/json-goldens/`;
+
+/**
+ * Where the goldens are read from — the object of the comparison, never a source of values.
+ *
+ * `--goldens=<dir>` points the same checker at a copy (the negative cases of §11 use it); the
+ * fixtures are always the committed bytes, so a mutation can only be on the golden side.
+ */
+const GOLDENS = (process.argv.find((argument) => argument.startsWith('--goldens=')) ?? '').slice(
+  '--goldens='.length,
+) || `${REPO}tests/fixtures/json-goldens/`;
 
 const WU3_IDS = [
   ['idx-02', 'idx-02-format19-legacy-option.a5er'],
@@ -850,7 +943,7 @@ function derive(id, file) {
         classifier.push({
           code: 'S_UNKNOWN_KEY',
           severity: 'info',
-          details: { key: entry.key, section: section.sectionHeader.slice(1, -1) },
+          details: { key: entry.key, section: section.sectionHeader },
           span: entry.span,
           construct: 'Key',
         });
@@ -860,7 +953,7 @@ function derive(id, file) {
         classifier.push({
           code: 'S_LEGACY_KEY',
           severity: 'info',
-          details: { key: entry.key, section: section.sectionHeader.slice(1, -1) },
+          details: { key: entry.key, section: section.sectionHeader },
           span: entry.span,
           construct: 'Key',
         });
@@ -1172,56 +1265,47 @@ function resolvePage(position, object, objects, objectIndex, pages) {
 
 // ── comparison ───────────────────────────────────────────────────────────────────────────────
 
-/** The paths this audit deliberately does not bind, with the reason (§12, §11 rule 1). */
-const OUT_OF_SCOPE = [
-  {
-    pattern: /^\.diagnostics\[\d+\]\.message$/,
-    reason: "the human sentence is the layer's own wording, not a documented value (§11 fixes code, severity and disposition; §12 rule 1 keeps `message` out of `details`)",
-  },
-  {
-    pattern: /^\.diagnostics\[\d+\]\.details$/,
-    reason: '§12 rule 1 "trusted codes, untrusted details": the `details` record is data the layer chooses; only the code, severity, order and span are spec facts',
-  },
-];
+/**
+ * The audit's one exclusion, expressed as a **position in the JSON hierarchy**, never as a string
+ * path: the value of `message` on an element of the envelope's own `diagnostics` array.
+ *
+ * §11 fixes a diagnostic's code, severity and disposition; §12 rule 1 keeps file text out of the
+ * sentence and puts it in `details`. The sentence is therefore the layer's own English, and deriving
+ * it independently would mean inventing prose the specification does not contain. It is *not*
+ * skipped silently: its existence and its `string` type are checked, and so is the exact member set
+ * of the diagnostic it belongs to (`JsonDiagnostic`, `src/json/envelope.ts`).
+ *
+ * `details` is **not** excluded: §12 rule 1 fixes its type (`Record<string, DiagnosticDetail>`, with
+ * `DiagnosticDetail = string | number | boolean | null`), the six codes this corpus produces have
+ * fixture-derivable members, and the audit derives and compares the record's key set and every
+ * value.
+ */
+const MESSAGE = 'message';
 
-function outOfScope(path) {
-  return OUT_OF_SCOPE.some((candidate) => candidate.pattern.test(path));
+/** `JsonDiagnostic`'s six required members, as the contract lists them. */
+const DIAGNOSTIC_MEMBERS = ['code', 'severity', 'message', 'details', 'span', 'construct'];
+
+/** The five this audit derives itself: everything except the sentence. */
+const DERIVED_DIAGNOSTIC_MEMBERS = DIAGNOSTIC_MEMBERS.filter((member) => member !== MESSAGE);
+
+/** `DiagnosticDetail = string | number | boolean | null` (`src/diagnostics/diagnostic.ts`). */
+function isDetailValue(value) {
+  return value === null || ['string', 'number', 'boolean'].includes(typeof value);
 }
 
-/**
- * Compares two documents over the audited paths only.
- *
- * `masked` collects the paths skipped because they are declared out of scope, whether or not the
- * key exists on either side — the derived document does not invent the sentence or the details
- * record at all, so the skip has to be by path rather than by present value.
- */
-function diff(left, right, path, out, masked) {
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') {
-    if (JSON.stringify(left) !== JSON.stringify(right)) {
-      out.push(`${path}: derived=${short(left)} golden=${short(right)}`);
-    }
-    return;
-  }
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-  if (Array.isArray(left) || Array.isArray(right)) {
-    const leftItems = Array.isArray(left) ? left : [];
-    const rightItems = Array.isArray(right) ? right : [];
-    if (leftItems.length !== rightItems.length) out.push(`${path}: length ${leftItems.length} vs ${rightItems.length}`);
-    for (let index = 0; index < Math.min(leftItems.length, rightItems.length); index += 1) {
-      diff(leftItems[index], rightItems[index], `${path}[${index}]`, out, masked);
-    }
-    return;
-  }
-  for (const key of [...keys].sort()) {
-    const childPath = `${path}.${key}`;
-    if (outOfScope(childPath)) {
-      masked.add(childPath.replace(/\[\d+\]/g, '[*]'));
-      continue;
-    }
-    if (!(key in left)) out.push(`${childPath}: missing in derived`);
-    else if (!(key in right)) out.push(`${childPath}: missing in golden`);
-    else diff(left[key], right[key], childPath, out, masked);
-  }
+/** The JSON type of a value, with `null`, arrays and objects kept apart. No coercion, anywhere. */
+function kindOf(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+/** A readable rendering of the structured route, for messages only. Never used to decide anything. */
+function renderRoute(route) {
+  return route.reduce(
+    (text, step) => (typeof step === 'number' ? `${text}[${String(step)}]` : `${text}.${step}`),
+    '$',
+  );
 }
 
 function short(value) {
@@ -1229,56 +1313,257 @@ function short(value) {
   return text === undefined ? 'undefined' : text.length > 90 ? `${text.slice(0, 90)}…` : text;
 }
 
-const verbose = process.argv.includes('--verbose');
+/** Counts the audit reports for one document, so the prose can quote measured numbers. */
+function newStats() {
+  return { derivedLeaves: 0, comparedLeaves: 0, excludedValues: 0, existenceTypeOnly: 0, diagnostics: 0, detailMembers: 0 };
+}
+
+function countLeaves(value) {
+  if (value === null || typeof value !== 'object') return 1;
+  return Object.values(value).reduce((total, child) => total + countLeaves(child), 0);
+}
+
+/**
+ * Compares one value with its counterpart, `route` being the structured path to it.
+ *
+ * Types are compared first and never coerced: `null`, an array, an object, a string, a number and a
+ * boolean are six different answers, so an array on one side and an object on the other is a
+ * difference rather than an empty iteration. Objects are compared by exact key set, arrays by length
+ * and then element by element in order, scalars by identity.
+ */
+function compare(derived, golden, route, out, stats) {
+  const derivedKind = kindOf(derived);
+  const goldenKind = kindOf(golden);
+  if (derivedKind !== goldenKind) {
+    out.push(`${renderRoute(route)}: type ${derivedKind} in derived vs ${goldenKind} in golden`);
+    return;
+  }
+  if (derivedKind === 'null') {
+    stats.comparedLeaves += 1;
+    return;
+  }
+  if (derivedKind === 'array') {
+    if (derived.length !== golden.length) {
+      out.push(`${renderRoute(route)}: length ${String(derived.length)} in derived vs ${String(golden.length)} in golden`);
+    }
+    const shared = Math.min(derived.length, golden.length);
+    for (let index = 0; index < shared; index += 1) {
+      compare(derived[index], golden[index], [...route, index], out, stats);
+    }
+    return;
+  }
+  if (derivedKind === 'object') {
+    compareObject(derived, golden, route, out, stats);
+    return;
+  }
+  stats.comparedLeaves += 1;
+  if (!Object.is(derived, golden)) {
+    out.push(`${renderRoute(route)}: derived=${short(derived)} golden=${short(golden)}`);
+  }
+}
+
+/** One object, by exact key set in both directions and then member by member. */
+function compareObject(derived, golden, route, out, stats) {
+  const derivedKeys = Object.keys(derived).sort();
+  const goldenKeys = Object.keys(golden).sort();
+  for (const key of derivedKeys) {
+    if (!goldenKeys.includes(key)) out.push(`${renderRoute([...route, key])}: missing in golden`);
+  }
+  for (const key of goldenKeys) {
+    if (!derivedKeys.includes(key)) out.push(`${renderRoute([...route, key])}: missing in derived`);
+  }
+  for (const key of derivedKeys) {
+    if (goldenKeys.includes(key)) compare(derived[key], golden[key], [...route, key], out, stats);
+  }
+}
+
+/**
+ * The `diagnostics` array, compared element by element.
+ *
+ * This is the only place the audit knowingly departs from a value comparison, and it does so by
+ * *position*: the element's `message` value is excluded and its existence and type are checked
+ * instead. Everything else on the element — the exact six-member set, `code`, `severity`, `span`,
+ * `construct`, and `details` with its key set and every `DiagnosticDetail` — is compared strictly,
+ * and the array's length and order are compared as well, so a dropped, reordered, duplicated or
+ * extended diagnostics list fails here.
+ */
+function compareDiagnostics(derived, golden, out, stats) {
+  const route = ['diagnostics'];
+  if (kindOf(derived) !== 'array' || kindOf(golden) !== 'array') {
+    compare(derived, golden, route, out, stats);
+    return;
+  }
+  if (derived.length !== golden.length) {
+    out.push(`${renderRoute(route)}: length ${String(derived.length)} in derived vs ${String(golden.length)} in golden`);
+  }
+  const shared = Math.min(derived.length, golden.length);
+  for (let index = 0; index < shared; index += 1) {
+    const elementRoute = ['diagnostics', index];
+    const left = derived[index];
+    const right = golden[index];
+    stats.diagnostics += 1;
+    if (kindOf(left) !== 'object' || kindOf(right) !== 'object') {
+      compare(left, right, elementRoute, out, stats);
+      continue;
+    }
+    const leftKeys = Object.keys(left).sort();
+    const rightKeys = Object.keys(right).sort();
+    const expectedLeft = [...DERIVED_DIAGNOSTIC_MEMBERS].sort();
+    const expectedRight = [...DIAGNOSTIC_MEMBERS].sort();
+    if (JSON.stringify(leftKeys) !== JSON.stringify(expectedLeft)) {
+      out.push(`${renderRoute(elementRoute)}: derived members ${leftKeys.join(',')} are not exactly ${expectedLeft.join(',')}`);
+    }
+    if (JSON.stringify(rightKeys) !== JSON.stringify(expectedRight)) {
+      out.push(`${renderRoute(elementRoute)}: golden members ${rightKeys.join(',')} are not exactly ${expectedRight.join(',')}`);
+    }
+    // (1) `message` exists (the member set above) and (2) is a string; its value is not compared.
+    if (kindOf(right[MESSAGE]) !== 'string') {
+      out.push(`${renderRoute([...elementRoute, MESSAGE])}: type ${kindOf(right[MESSAGE])} in golden, expected string`);
+    }
+    stats.excludedValues += 1;
+    stats.existenceTypeOnly += 1;
+    // (3) `details` exists (member set), (4) is a non-null object rather than an array, and every
+    // value is a `DiagnosticDetail`. Then the record is compared in full.
+    const leftDetails = left.details;
+    const rightDetails = right.details;
+    if (kindOf(leftDetails) !== 'object' || kindOf(rightDetails) !== 'object') {
+      out.push(
+        `${renderRoute([...elementRoute, 'details'])}: type ${kindOf(leftDetails)} in derived vs ${kindOf(rightDetails)} in golden, expected a non-null, non-array object`,
+      );
+    } else {
+      for (const [side, record] of [
+        ['derived', leftDetails],
+        ['golden', rightDetails],
+      ]) {
+        for (const [key, value] of Object.entries(record)) {
+          if (!isDetailValue(value)) {
+            out.push(
+              `${renderRoute([...elementRoute, 'details', key])}: ${side} value ${short(value)} is not a DiagnosticDetail (string|number|boolean|null)`,
+            );
+          }
+        }
+      }
+      stats.detailMembers += Object.keys(rightDetails).length;
+      compareObject(leftDetails, rightDetails, [...elementRoute, 'details'], out, stats);
+    }
+    // The remaining four members, strictly — `code` and `severity` included.
+    for (const member of ['code', 'severity', 'span', 'construct']) {
+      compare(left[member], right[member], [...elementRoute, member], out, stats);
+    }
+  }
+}
+
+/** The envelope, with `diagnostics` routed to the dedicated comparison and everything else strict. */
+function compareEnvelope(derived, golden, out, stats) {
+  const derivedKeys = Object.keys(derived).sort();
+  const goldenKeys = Object.keys(golden).sort();
+  for (const key of derivedKeys) {
+    if (!goldenKeys.includes(key)) out.push(`$.${key}: missing in golden`);
+  }
+  for (const key of goldenKeys) {
+    if (!derivedKeys.includes(key)) out.push(`$.${key}: missing in derived`);
+  }
+  for (const key of derivedKeys) {
+    if (!goldenKeys.includes(key)) continue;
+    if (key === 'diagnostics') compareDiagnostics(derived[key], golden[key], out, stats);
+    else compare(derived[key], golden[key], [key], out, stats);
+  }
+}
+
+const selfCheck = process.argv.includes('--self-check');
 let failures = 0;
+let documents = 0;
+const totals = newStats();
+const perFixture = [];
 for (const [id, file] of IDS) {
   const derived = derive(id, file);
   const golden = JSON.parse(readFileSync(`${GOLDENS}${id}.expected.json`, 'utf8'));
-  const maskedPaths = new Set();
   const diffs = [];
-  diff(derived, golden, '', diffs, maskedPaths);
-  const ok = diffs.length === 0;
-  if (!ok) failures += 1;
-  console.log(`${id}: ${ok ? 'IDENTICAL (audited paths)' : `${diffs.length} differences`}; masked paths: ${[...maskedPaths].sort().join(', ')}`);
-  for (const line of diffs.slice(0, 25)) console.log(`  ${line}`);
-  if (verbose && ok) console.log(`  audited leaves: ${countNodes(derived)}`);
+  const stats = newStats();
+  stats.derivedLeaves = countLeaves(derived);
+  documents += 1;
+  compareEnvelope(derived, golden, diffs, stats);
+  for (const key of Object.keys(totals)) totals[key] += stats[key];
+  perFixture.push({ id, diffs, stats });
+  if (diffs.length > 0) failures += 1;
 }
 
-function countNodes(value) {
-  if (value === null || typeof value !== 'object') return 1;
-  return Object.values(value).reduce((total, child) => total + countNodes(child), 0);
+for (const { id, diffs, stats } of perFixture) {
+  if (diffs.length === 0) {
+    console.log(
+      `${id}: IDENTICAL; diagnostics ${String(stats.diagnostics)}; leaves derived ${String(stats.derivedLeaves)}, compared ${String(stats.comparedLeaves)}; excluded message values ${String(stats.excludedValues)}; existence+type-only members ${String(stats.existenceTypeOnly)}`,
+    );
+    continue;
+  }
+  console.log(`${id}: ${String(diffs.length)} difference(s)`);
+  for (const line of diffs.slice(0, 25)) console.log(`  ${line}`);
 }
+
+console.log(
+  `COUNTS documents ${String(documents)}; diagnostics ${String(totals.diagnostics)} (count, order, members, code, severity, span, construct and details compared); derived leaves ${String(totals.derivedLeaves)}; value-compared leaves ${String(totals.comparedLeaves)}; excluded values ${String(totals.excludedValues)} (every \`${MESSAGE}\`, golden side only — the derived document does not carry the sentence); existence+type-only members ${String(totals.existenceTypeOnly)} (those \`${MESSAGE}\` members: present and \`string\`); \`details\` members compared ${String(totals.detailMembers)}`,
+);
+console.log(
+  `EXCLUSION one member only: the value of \`${MESSAGE}\` on each element of the envelope's own \`diagnostics\` array (existence and \`string\` type still checked). \`details\` is compared in full, every other member strictly; nothing else is excluded.`,
+);
 
 process.exitCode = failures === 0 ? 0 : 1;
-const label = process.argv.includes('--self-check') ? 'oracle self-check' : 'audit';
-console.log(failures === 0 ? `${label.toUpperCase()} PASS — ${String(IDS.length)}/${String(IDS.length)} goldens re-derived from the fixture bytes alone` : `${label.toUpperCase()} FAIL — ${String(failures)} golden(s) differ`);
+const label = selfCheck ? 'oracle self-check' : 'audit';
+console.log(
+  failures === 0
+    ? `${label.toUpperCase()} PASS — ${String(documents)}/${String(IDS.length)} goldens re-derived from the fixture bytes alone`
+    : `${label.toUpperCase()} FAIL — ${String(failures)} golden(s) differ`,
+);
 ```
 
 ## Appendix C — recorded run
 
-`node audit.mjs --verbose` on the WU-3 commit's working tree (Node 24.23.0, macOS), exit status `0`:
+`node audit.mjs` on the HEAD of PR #61 (Node 24.23.0, macOS), exit status `0`:
 
 ```text
-idx-02: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-  audited leaves: 892
-idx-03: IDENTICAL (audited paths); masked paths: 
-  audited leaves: 536
-idx-04: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-  audited leaves: 1345
-idx-05: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-  audited leaves: 591
-idx-06: IDENTICAL (audited paths); masked paths: 
-  audited leaves: 2035
+idx-02: IDENTICAL; diagnostics 6; leaves derived 892, compared 892; excluded message values 6; existence+type-only members 6
+idx-03: IDENTICAL; diagnostics 0; leaves derived 536, compared 536; excluded message values 0; existence+type-only members 0
+idx-04: IDENTICAL; diagnostics 10; leaves derived 1345, compared 1345; excluded message values 10; existence+type-only members 10
+idx-05: IDENTICAL; diagnostics 4; leaves derived 591, compared 591; excluded message values 4; existence+type-only members 4
+idx-06: IDENTICAL; diagnostics 0; leaves derived 2035, compared 2035; excluded message values 0; existence+type-only members 0
+COUNTS documents 5; diagnostics 20 (count, order, members, code, severity, span, construct and details compared); derived leaves 5399; value-compared leaves 5399; excluded values 20 (every `message`, golden side only — the derived document does not carry the sentence); existence+type-only members 20 (those `message` members: present and `string`); `details` members compared 47
+EXCLUSION one member only: the value of `message` on each element of the envelope's own `diagnostics` array (existence and `string` type still checked). `details` is compared in full, every other member strictly; nothing else is excluded.
 AUDIT PASS — 5/5 goldens re-derived from the fixture bytes alone
 ```
 
 `node audit.mjs --self-check`, exit status `0`:
 
 ```text
-val-02: IDENTICAL (audited paths); masked paths: 
-fmt-02: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-sem-05: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-sem-06: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
-fmt-04: IDENTICAL (audited paths); masked paths: .diagnostics[*].details, .diagnostics[*].message
+val-02: IDENTICAL; diagnostics 0; leaves derived 411, compared 411; excluded message values 0; existence+type-only members 0
+fmt-02: IDENTICAL; diagnostics 2; leaves derived 299, compared 299; excluded message values 2; existence+type-only members 2
+sem-05: IDENTICAL; diagnostics 1; leaves derived 407, compared 407; excluded message values 1; existence+type-only members 1
+sem-06: IDENTICAL; diagnostics 2; leaves derived 291, compared 291; excluded message values 2; existence+type-only members 2
+fmt-04: IDENTICAL; diagnostics 1; leaves derived 147, compared 147; excluded message values 1; existence+type-only members 1
+COUNTS documents 5; diagnostics 6 (count, order, members, code, severity, span, construct and details compared); derived leaves 1555; value-compared leaves 1555; excluded values 6 (every `message`, golden side only — the derived document does not carry the sentence); existence+type-only members 6 (those `message` members: present and `string`); `details` members compared 12
+EXCLUSION one member only: the value of `message` on each element of the envelope's own `diagnostics` array (existence and `string` type still checked). `details` is compared in full, every other member strictly; nothing else is excluded.
 ORACLE SELF-CHECK PASS — 5/5 goldens re-derived from the fixture bytes alone
+```
+
+The negative cases of §11 (`node negatives.mjs <checker>`), each run against a throwaway copy of the
+five goldens with one mutation, exit status `0` for the harness (i.e. every case behaved as predicted):
+
+```text
+PASS A. five committed goldens (control) -> exit 0
+PASS B. schema.relations [] -> {unexpected:true} -> exit 1  idx-02: 1 difference(s)
+PASS C. diagnostics [] -> {} (idx-03 has none) -> exit 1  idx-03: 1 difference(s)
+PASS D. schema.manager object -> [] -> exit 1  idx-02: 1 difference(s)
+PASS E. add a top-level key literally named "diagnostics[0].message" -> exit 1  idx-02: 1 difference(s)
+PASS F. delete diagnostics[0].message -> exit 1  idx-02: 2 difference(s)
+PASS G. diagnostics[0].message -> number -> exit 1  idx-02: 1 difference(s)
+PASS H. delete diagnostics[0].details -> exit 1  idx-02: 2 difference(s)
+PASS I. diagnostics[0].details -> null -> exit 1  idx-02: 1 difference(s)
+PASS J. diagnostics[0].details -> [] -> exit 1  idx-02: 1 difference(s)
+PASS K. extra member on diagnostics[0] -> exit 1  idx-02: 1 difference(s)
+PASS L. delete an element from a non-empty array (positions[0]) -> exit 1  idx-02: 1 difference(s)
+PASS M. delete diagnostics[1].construct -> exit 1  idx-02: 2 difference(s)
+PASS N. mutate an existing details value, structure still valid (key -> "IndexOption") -> exit 1  idx-04: 1 difference(s)
+PASS O. details value of a type DiagnosticDetail forbids (object) -> exit 1  idx-02: 2 difference(s)
+PASS P. reorder diagnostics (swap 0 and 1) -> exit 1  idx-02: 16 difference(s)
+PASS Q. duplicate a diagnostics element (count) -> exit 1  idx-02: 1 difference(s)
+PASS R. diagnostics[0].code -> another code (value) -> exit 1  idx-02: 1 difference(s)
+NEGATIVES PASS — 18/18 cases behaved as predicted
 ```

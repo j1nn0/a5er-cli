@@ -232,10 +232,16 @@ structure each section and key feeds, every diagnostic's code/severity/line/orde
 `raw`/`span`/`origin` and element counts, `primarySource`/`role`/`uniqueness`/legacy shape, the
 inferred primary keys and their `derivedFrom`, the comparison method and result, and the exact list of
 covered and out-of-scope paths), plus a self-contained spec-only checker that imports nothing from
-`src/` and re-derives all five envelopes from the bytes: 5 of 5 identical over 5,399 audited leaves.
-Two paths are declared out of scope with a reason — the diagnostic `message` sentence and the
-`details` record — because §11 and §12 rule 1 leave them to the layer rather than to the
-specification.
+`src/` and re-derives all five envelopes from the bytes: 5 of 5 identical, with the counts the
+comparator itself reports — 5,399 derived-JSON leaves, all 5,399 of them value-compared (the
+`details` record included), 47 `details` members, 20 diagnostics compared in count and order, and 20
+excluded values with their existence and type still checked. The comparison is strict about JSON
+types (no array/object coercion), key sets, array length and order, and it excludes by position in
+the hierarchy rather than by a string path, so a key that merely spells one cannot slip through.
+Exactly one member's *value* is out of scope — the diagnostic `message` sentence — because §11 fixes
+a diagnostic's code, severity and disposition and §12 rule 1 keeps file text in `details`, so no
+specification document states the sentence; its existence and `string` type are checked, and 18
+negative cases (mutated copies of the goldens, never the committed files) confirm each guard.
 
 As with the 44 goldens above, the derivation for these five happened in a one-off projection and is
 recorded in that document plus the guards that re-read the bytes on every run
