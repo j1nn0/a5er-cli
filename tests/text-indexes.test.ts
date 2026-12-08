@@ -34,6 +34,7 @@ import type {
   JsonIndexesEnvelope,
   JsonIndexesEntity,
   JsonIndexesRecords,
+  JsonIndexesResult,
   JsonIndexesSummary,
   JsonIndexesUnrecognised,
   JsonIndexInfo,
@@ -305,6 +306,35 @@ function canonicalRecord(name: string, columns: readonly string[], line: number)
   };
 }
 
+/**
+ * The expected text of the hand-built envelope `canonicalRecord()` builds: one entity `e` in
+ * section 2 whose single canonical record sits on line 9, with `role: primary` and a declared-empty
+ * option.
+ *
+ * Derived from §7, not from the renderer: the header is the first row's width derivation (ENTITY is
+ * 6 cells because `ENTITY` is longer than `e`, SOURCE 9, ROLE 7, `INDEX` 5, `UNIQUENESS` 10,
+ * `COLUMNS` 7), the notes are §7.5's fixed wording with one record and one entity, and the
+ * completeness line repeats the hand-built `completeness` member. Only the row itself is a
+ * parameter, because that is what each T-24c/T-25b case varies.
+ */
+function handBuiltDocument(row: string): string {
+  return [
+    '# status: ok',
+    'SECTION  LINE  ENTITY  SOURCE     ROLE     INDEX  UNIQUENESS  COLUMNS  TEXT',
+    row,
+    '# indexes: 1 (IndexInfo 1, Index 0, IndexOption 0)',
+    '# entities: 1 (with records 1, without records 0)',
+    '# omitted: views and subtypes declare no indexes (view 0, subtype 0)',
+    '# source: IndexInfo is the canonical spelling; Index and IndexOption are legacy spellings; ROLE is primary where the FORMAT prefers that spelling and compatibility otherwise',
+    '# text: the IndexInfo option, or the undecoded payload of an Index:unrecognised or IndexOption record',
+    '# not shown: primary keys (a5er inspect) and relations (a5er relations) are not indexes and are not listed here',
+    '# unsupported: 0',
+    '# diagnostics: 0 (fatal 0, error 0, warning 0, info 0)',
+    '# completeness: sections 1 (parsed 1, preservedRaw 0, unknown 0); keys 1 (parsed 1, preservedRaw 0); lines 1 (accounted 1, dropped 0); dropped 0',
+    '',
+  ].join('\n');
+}
+
 // ── the whole-output blocks (T-14, T-46, and every facet a block owns) ─────────────────────────
 
 /** One registered fixture with a complete expected block. */
@@ -564,6 +594,11 @@ describe('indexes text — inline documents for the facets a registered fixture 
   });
 
   it('places every T-44 marker in a table row and none of the ineligible keys anywhere (T-44)', () => {
+    // §11.2's T-44 document is a BOM, 32 LF-terminated lines and a final LF: 619 bytes of input.
+    expect(Buffer.byteLength(T44_DOCUMENT, 'utf8')).toBe(619);
+    expect(T44_DOCUMENT.endsWith('\n')).toBe(true);
+    expect(T44_DOCUMENT.startsWith('\uFEFF')).toBe(true);
+
     withDocument(T44_DOCUMENT, (path) => {
       const text = textOf(indexesOf(path));
       expect(text).toBe(T44);
@@ -653,7 +688,10 @@ describe('indexes text — rows of the profile and baseline fixtures (T-01, T-03
 
 // ── order, determinism and text/JSON agreement ────────────────────────────────────────────────
 
-/** Every document T-01…T-24 uses, as a materialised path, for the agreement test (T-31). */
+/**
+ * Every registered fixture the WU-4 text facets read: T-01…T-24's documents, plus `sem-08`, whose
+ * duplicate physical name is the one `error`-severity case among them.
+ */
 const AGREEMENT_FIXTURES: readonly string[] = [
   'val-02',
   'fmt-01',
@@ -664,6 +702,7 @@ const AGREEMENT_FIXTURES: readonly string[] = [
   'sem-04',
   'sem-05',
   'sem-06',
+  'sem-08',
   'txt-01',
   'idx-02',
   'idx-03',
@@ -672,44 +711,138 @@ const AGREEMENT_FIXTURES: readonly string[] = [
   'idx-06',
 ];
 
-/** The records of one entity, in the order JSON groups them (§8.2). */
-function recordsOf(entity: JsonIndexesEntity): { source: string; line: number; role: string }[] {
-  return [
-    ...entity.indexes.canonical.map((record) => ({
-      source: 'IndexInfo',
-      line: record.span.startLine,
-      role: record.role,
-    })),
-    ...entity.indexes.legacy.map((record) => ({
-      source: record.shape === 'observed' ? 'Index' : 'Index:unrecognised',
-      line: record.span.startLine,
-      role: record.role,
-    })),
-    ...entity.indexes.legacyOptions.map((record) => ({
-      source: 'IndexOption',
-      line: record.span.startLine,
-      role: record.role,
-    })),
-  ];
+/**
+ * One document the shared text cases read, with the operand when it is a selection.
+ *
+ * T-31 (row order and agreement) and T-27c (determinism) both walk this table, so a case cannot be
+ * covered by one facet and silently dropped from the other. Only synthetic fixtures are staged and
+ * every inline document is written to a `mkdtemp` directory and removed afterwards.
+ */
+interface RenderCase {
+  readonly label: string;
+  /** Materialise the document and hand its path to the probe. */
+  readonly withPath: <T>(probe: (path: string) => T) => T;
+  /** The operand, when the case is a selection (§8.2). */
+  readonly selected?: string;
 }
 
-describe('indexes text — agreement, order and determinism (T-27a, T-27c, T-31)', () => {
-  for (const id of AGREEMENT_FIXTURES) {
-    it(`${id}: one text row per JSON record and the note counts equal \`summary\` (T-31)`, () => {
-      withFixture(id, (path) => {
-        const envelope = indexesOf(path);
+const RENDER_CASES: readonly RenderCase[] = [
+  ...AGREEMENT_FIXTURES.map((id): RenderCase => ({
+    label: id,
+    withPath: (probe) => withFixture(id, probe),
+  })),
+  { label: 'inline idx-01', withPath: (probe) => withDocument(IDX_01_DOCUMENT, probe) },
+  { label: 'inline T-11b', withPath: (probe) => withDocument(T11B_DOCUMENT, probe) },
+  { label: 'inline T-19c2', withPath: (probe) => withDocument(T19C2_DOCUMENT, probe) },
+  { label: 'inline T-20b', withPath: (probe) => withDocument(T20B_DOCUMENT, probe) },
+  { label: 'inline T-43a', withPath: (probe) => withDocument(T43A_DOCUMENT, probe) },
+  { label: 'inline T-44', withPath: (probe) => withDocument(T44_DOCUMENT, probe) },
+  {
+    label: 'txt-01 selected by users',
+    withPath: (probe) => withFixture('txt-01', probe),
+    selected: 'users',
+  },
+  {
+    label: 'idx-02 selected by ent_b',
+    withPath: (probe) => withFixture('idx-02', probe),
+    selected: 'ent_b',
+  },
+  {
+    label: 'txt-01 selected by audit_log (no record)',
+    withPath: (probe) => withFixture('txt-01', probe),
+    selected: 'audit_log',
+  },
+];
+
+/** The indexes document of one case, honouring its operand. */
+function caseEnvelopeOf(path: string, renderCase: RenderCase): JsonIndexesEnvelope {
+  return renderCase.selected === undefined
+    ? indexesOf(path)
+    : indexesOf(path, selectedOf(path, renderCase.selected));
+}
+
+/** The text of one case, rendered once. */
+function caseTextOf(path: string, renderCase: RenderCase): string {
+  return textOf(caseEnvelopeOf(path, renderCase));
+}
+
+/** One record's position in the text, as the ordered comparison names it. */
+interface RowPosition {
+  readonly rank: number;
+  readonly section: number;
+  readonly line: number;
+  readonly source: string;
+  readonly role: string;
+}
+
+/**
+ * The order §7.4 and decision D-11 fix, derived here from the document's own facts.
+ *
+ * Entities by section, then within one entity records by ascending `span.startLine`, with the
+ * impossible tie broken canonical → legacy `Index` → `IndexOption`. The JSON document groups the
+ * records by source kind, so this list is deliberately not the JSON array order; it is written here,
+ * in the test, so the renderer's own comparator is never reused to predict its output. A legacy
+ * `Index` is named by its shape, because an `unrecognised` record prints a different `SOURCE` cell.
+ */
+function expectedRowOrder(result: JsonIndexesResult): string[] {
+  const positions: RowPosition[] = [];
+  for (const entity of [...result.entities].sort(
+    (left, right) => left.sectionIndex - right.sectionIndex,
+  )) {
+    const records: RowPosition[] = [
+      ...entity.indexes.canonical.map((record) => ({
+        rank: 0,
+        section: entity.sectionIndex,
+        line: record.span.startLine,
+        source: 'IndexInfo',
+        role: record.role,
+      })),
+      ...entity.indexes.legacy.map((record) => ({
+        rank: 1,
+        section: entity.sectionIndex,
+        line: record.span.startLine,
+        source: record.shape === 'observed' ? 'Index' : 'Index:unrecognised',
+        role: record.role,
+      })),
+      ...entity.indexes.legacyOptions.map((record) => ({
+        rank: 2,
+        section: entity.sectionIndex,
+        line: record.span.startLine,
+        source: 'IndexOption',
+        role: record.role,
+      })),
+    ];
+    records.sort((left, right) => left.line - right.line || left.rank - right.rank);
+    positions.push(...records);
+  }
+  return positions.map(
+    (position) => `${position.section}|${position.line}|${position.source}|${position.role}`,
+  );
+}
+
+/** A rendering's `(section, line, source, role)` signatures, in the order it printed them. */
+function rowSignatures(text: string): string[] {
+  return tableOf(text).rows.map((row) => `${row[0]}|${row[1]}|${row[3]}|${row[4]}`);
+}
+
+describe('indexes text — agreement and order (T-27a, T-31)', () => {
+  for (const renderCase of RENDER_CASES) {
+    it(`${renderCase.label}: one row per record, in D-11 order, notes equal \`summary\` (T-31)`, () => {
+      renderCase.withPath((path) => {
+        const envelope = caseEnvelopeOf(path, renderCase);
         if (envelope.result === null) throw new Error('expected a read arm');
         const result = envelope.result;
         const text = textOf(envelope);
-        const rows = tableOf(text).rows;
+        const expected = expectedRowOrder(result);
 
-        const fromJson = result.entities.flatMap((entity) =>
-          recordsOf(entity).map((record) => `${record.line}|${record.source}|${record.role}`),
-        );
-        // Rows are ordered by line inside an entity, so each entity's block is compared as a set and
-        // the whole as the same multiset: one row per record, none missing, none invented (§7.4).
-        expect(rows).toHaveLength(fromJson.length);
-        expect(rows.map((row) => `${row[1]}|${row[3]}|${row[4]}`).sort()).toEqual(fromJson.sort());
+        // Ordered, never sorted: a swap of two rows inside one entity has to fail here (§7.4, D-11).
+        expect(rowSignatures(text)).toEqual(expected);
+
+        const table = tableOf(text);
+        expect(table.rows).toHaveLength(expected.length);
+        // An entity with no record prints no table at all — not a header with no rows (§7.1 item 3).
+        if (expected.length === 0) expect(table.header).toBeNull();
+        else expect(table.header).not.toBeNull();
 
         const summary = result.summary;
         const records = summary.records;
@@ -719,9 +852,18 @@ describe('indexes text — agreement, order and determinism (T-27a, T-27c, T-31)
             ? '# indexes: 0'
             : `# indexes: ${total} (IndexInfo ${records.canonical}, Index ${records.legacy}, IndexOption ${records.legacyOptions})`,
         );
-        expect(noteLine(text, 'entities')).toBe(
-          `# entities: ${summary.entities} (with records ${summary.withRecords}, without records ${summary.withoutRecords})`,
-        );
+        if (result.selection === null) {
+          // Whole-diagram scope: the counted notes exist, including the zero-record section list.
+          expect(noteLine(text, 'entities')).toBe(
+            `# entities: ${summary.entities} (with records ${summary.withRecords}, without records ${summary.withoutRecords})`,
+          );
+          if (summary.withoutRecords > 0) expect(text).toContain('# no records: entities in ');
+          else expect(text).not.toContain('# no records:');
+        } else {
+          // A selection narrows the records and the counts, never the document-wide members (§8.2).
+          expect(text).not.toContain('# entities:');
+          expect(text).not.toContain('# no records:');
+        }
         if (summary.unrecognised.records > 0) {
           expect(noteLine(text, 'unrecognised')).toBe(
             `# unrecognised: ${summary.unrecognised.records} records (uniqueness ${summary.unrecognised.uniquenessUnknown}, legacy payload ${summary.unrecognised.legacyUnrecognised}, short IndexInfo ${summary.unrecognised.shortIndexInfo}, long IndexInfo ${summary.unrecognised.longIndexInfo})`,
@@ -729,68 +871,67 @@ describe('indexes text — agreement, order and determinism (T-27a, T-27c, T-31)
         } else {
           expect(text).not.toContain('# unrecognised:');
         }
-
-        // Within an entity, the text order is ascending key line (§7.4, D-11).
-        for (const entity of result.entities) {
-          const lines = recordsOf(entity)
-            .map((record) => record.line)
-            .sort((left, right) => left - right);
-          const rendered = rows
-            .filter((row) => row[0] === String(entity.sectionIndex))
-            .map((row) => Number(row[1]))
-            .sort((left, right) => left - right);
-          expect(rendered).toEqual(lines);
-        }
       });
     });
   }
 
-  it('the same document renders the same bytes twice, under any TZ or LC_ALL (T-27c)', () => {
-    const saved = { TZ: process.env['TZ'], LC_ALL: process.env['LC_ALL'] };
+  it('rejects two exchanged rows of one entity, which a set comparison accepts (T-31)', () => {
+    withDocument(IDX_01_DOCUMENT, (path) => {
+      const envelope = indexesOf(path);
+      if (envelope.result === null) throw new Error('expected a read arm');
+      const expected = expectedRowOrder(envelope.result);
+      const text = textOf(envelope);
+      expect(rowSignatures(text)).toEqual(expected);
+
+      // A throwaway copy of the rendering with the records of lines 12 and 13 exchanged. The file is
+      // untouched and the renderer is not consulted again: only the printed order changes.
+      const lines = text.split('\n');
+      expect(lines[2]?.startsWith('      2    11')).toBe(true);
+      expect(lines[3]?.startsWith('      2    12')).toBe(true);
+      const swapped = [...lines];
+      const first = swapped[2] ?? '';
+      swapped[2] = swapped[3] ?? '';
+      swapped[3] = first;
+      const swappedText = swapped.join('\n');
+
+      // The ordered comparison fails...
+      expect(rowSignatures(swappedText)).not.toEqual(expected);
+      // ...while the multiset comparison this file used before the review still accepts it, which is
+      // exactly why the sorted form could not detect an intra-entity swap.
+      expect([...rowSignatures(swappedText)].sort()).toEqual([...expected].sort());
+      expect(tableOf(swappedText).rows).toHaveLength(expected.length);
+    });
+  });
+
+  it('renders the same bytes for every case under any TZ or LC_ALL (T-27c)', () => {
+    const saved = {
+      TZ: process.env['TZ'],
+      LC_ALL: process.env['LC_ALL'],
+      LANG: process.env['LANG'],
+    };
     try {
-      withFixture('idx-06', (path) => {
-        const first = textOf(indexesOf(path));
-        process.env['TZ'] = 'Asia/Tokyo';
-        process.env['LC_ALL'] = 'tr_TR.UTF-8';
-        const second = textOf(indexesOf(path));
-        process.env['TZ'] = 'UTC';
-        process.env['LC_ALL'] = 'C';
-        const third = textOf(indexesOf(path));
-        expect(second).toBe(first);
-        expect(third).toBe(first);
-      });
+      for (const renderCase of RENDER_CASES) {
+        renderCase.withPath((path) => {
+          const first = caseTextOf(path, renderCase);
+          process.env['TZ'] = 'Asia/Tokyo';
+          process.env['LC_ALL'] = 'tr_TR.UTF-8';
+          process.env['LANG'] = 'tr_TR.UTF-8';
+          const second = caseTextOf(path, renderCase);
+          process.env['TZ'] = 'Pacific/Kiritimati';
+          process.env['LC_ALL'] = 'C';
+          process.env['LANG'] = 'C';
+          const third = caseTextOf(path, renderCase);
+          // The label is the failing case; the bytes are the whole rendering, not a header.
+          expect(second, renderCase.label).toBe(first);
+          expect(third, renderCase.label).toBe(first);
+        });
+      }
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
     }
-  });
-
-  it('splits the output into bounded chunks, never splitting a surrogate pair', () => {
-    // 12,000 astral code points: bare (not in the escape set), so they are sliced by code point and
-    // a chunk boundary could land inside a pair.
-    const name = '𐀀'.repeat(12_000);
-    const envelope = envelopeOfHandBuilt(
-      { objectIndex: 0, sectionIndex: 2, span: spanOf(2, 7), pname: 'e', lname: null },
-      { canonical: [canonicalRecord(name, ['c'], 9)], legacy: [], legacyOptions: [] },
-    );
-    const chunks = chunksOf(envelope);
-    expect(chunks.length).toBeGreaterThan(0);
-    for (const chunk of chunks.slice(0, -1)) {
-      expect(chunk.length).toBeLessThan(SPEC_CHUNK_LIMIT);
-      expect(chunk.length).toBeGreaterThanOrEqual(SPEC_CHUNK_FLUSH);
-    }
-    // No chunk boundary may land inside a surrogate pair: Node encodes each `write()` separately,
-    // so a split pair would reach the wire as two replacement characters (`src/text/chunks.ts`).
-    for (const chunk of chunks) {
-      const first = chunk.charCodeAt(0);
-      const last = chunk.charCodeAt(chunk.length - 1);
-      expect(first >= 0xdc00 && first <= 0xdfff).toBe(false);
-      expect(last >= 0xd800 && last <= 0xdbff).toBe(false);
-    }
-    expect(textOf(envelope)).toContain(name);
-    expect(textOf(envelope)).toContain(name);
   });
 });
 
@@ -837,50 +978,110 @@ describe('indexes text — the cap and the bounded renderer (T-24a, T-24c, T-25b
     }
   });
 
-  it('renders a 200,001-character name and 200,001-name columns with no padding (T-25b)', () => {
+  it('renders a 200,001-character index name and a 200,001-name column list (T-25b)', () => {
+    // §11.2 T-25a/T-25b: one 200,001-character index name and a column list of 200,001 names.
     const indexName = 'i'.repeat(LONG);
-    const firstColumn = 'c'.repeat(LONG);
-    const secondColumn = 'd'.repeat(LONG);
+    const columnNames = Array.from({ length: LONG }, (_, index) => `c${index}`);
+    expect(indexName).toHaveLength(200_001);
+    expect(columnNames).toHaveLength(200_001);
+
     const envelope = envelopeOfHandBuilt(
       { objectIndex: 0, sectionIndex: 2, span: spanOf(2, 7), pname: 'e', lname: null },
       {
-        canonical: [canonicalRecord(indexName, [firstColumn, secondColumn], 9)],
+        canonical: [canonicalRecord(indexName, columnNames, 9)],
         legacy: [],
         legacyOptions: [],
       },
     );
 
+    // Only a test may join the cells; the renderer must not (§7.5).
+    const columnsCell = columnNames.join(',');
+    // §7.2's width derivation, written out: SECTION 7, LINE 4, ENTITY 6 (the header is longer than
+    // `e`), SOURCE 9, ROLE 7, INDEX 5 (`INDEX` is the widest cell that fits the cap), UNIQUENESS 10,
+    // COLUMNS 7, and a last cell that is never padded. Both long cells are past the 48-cell cap, so
+    // each is written in full and followed by exactly one two-space separator.
+    const expectedRow =
+      '      2' +
+      '  ' +
+      '   9' +
+      '  ' +
+      'e     ' +
+      '  ' +
+      'IndexInfo' +
+      '  ' +
+      'primary' +
+      '  ' +
+      indexName +
+      '  ' +
+      'unique    ' +
+      '  ' +
+      columnsCell +
+      '  ' +
+      '""';
+    const expected = handBuiltDocument(expectedRow);
+
     const chunks = chunksOf(envelope);
+    const text = chunks.join('');
+    // The whole document, byte for byte: order, cell count, separators and padding all have to match.
+    expect(text).toBe(expected);
+    const lines = text.split('\n');
+    expect(lines[2]).toBe(expectedRow);
+    // The row is exactly the derived width, so no cell was padded past the cap.
+    expect(lines[2]).toHaveLength(
+      7 + 2 + 4 + 2 + 6 + 2 + 9 + 2 + 7 + 2 + LONG + 2 + 10 + 2 + columnsCell.length + 2 + 2,
+    );
+    // The header keeps its own width: no padding grew with the cells (§7.2).
+    expect(lines[1]).toBe(
+      'SECTION  LINE  ENTITY  SOURCE     ROLE     INDEX  UNIQUENESS  COLUMNS  TEXT',
+    );
+    // The cells are not truncated and the bounded stream holds its promises (§7.5, T-25b).
+    expect(chunks.length).toBeGreaterThan(1);
     for (const chunk of chunks) expect(chunk.length).toBeLessThan(SPEC_CHUNK_LIMIT);
     for (const chunk of chunks.slice(0, -1)) {
       expect(chunk.length).toBeGreaterThanOrEqual(SPEC_CHUNK_FLUSH);
     }
-
-    const text = chunks.join('');
-    const columnCell = `${firstColumn},${secondColumn}`;
-    // The row is `SECTION LINE ENTITY SOURCE ROLE INDEX UNIQUENESS COLUMNS TEXT` with two-space
-    // separators; both long cells are past the cap, so neither contributes padding (§7.2). The
-    // arithmetic below is the width derivation, written out rather than measured from the output.
-    const expectedRowLength =
-      7 + 2 + 4 + 2 + 6 + 2 + 9 + 2 + 7 + 2 + LONG + 2 + 10 + 2 + columnCell.length + 2 + 2;
-    const lines = text.split('\n');
-    const row = lines[2] ?? '';
-    expect(row).toHaveLength(expectedRowLength);
-    expect(row.startsWith('      2     9  e       IndexInfo  primary  ')).toBe(true);
-    // `unique` is padded to the 10-cell header, then the separator, then the bare columns cell.
-    expect(row.endsWith(`unique      ${columnCell}  ""`)).toBe(true);
-    // Nothing is truncated: both cells appear in full, and the coverage counts stay honest.
-    expect(text).toContain(indexName);
-    expect(text).toContain(columnCell);
     expect(noteLine(text, 'indexes')).toBe('# indexes: 1 (IndexInfo 1, Index 0, IndexOption 0)');
     expect(noteLine(text, 'completeness')).toBe(
       '# completeness: sections 1 (parsed 1, preservedRaw 0, unknown 0); keys 1 (parsed 1, preservedRaw 0); lines 1 (accounted 1, dropped 0); dropped 0',
     );
-    // No padding grows with the cells: the header keeps its own width and the row holds two spaces
-    // between the capped cells and their neighbours.
-    expect(lines[1]).toBe(
-      'SECTION  LINE  ENTITY  SOURCE     ROLE     INDEX  UNIQUENESS  COLUMNS  TEXT',
+  });
+
+  it('keeps every chunk in bounds and never splits a surrogate pair at a real boundary (T-25b)', () => {
+    // 40,000 astral code points are 80,000 UTF-16 code units: past the 65,536-unit flush threshold,
+    // so the rendering is several chunks and each internal boundary is a real one. The code point is
+    // bare (not in the escape set, no whitespace), so it is written as it is (§7.3).
+    const name = '𐀀'.repeat(40_000);
+    expect(name).toHaveLength(80_000);
+
+    const envelope = envelopeOfHandBuilt(
+      { objectIndex: 0, sectionIndex: 2, span: spanOf(2, 7), pname: 'e', lname: null },
+      { canonical: [canonicalRecord(name, ['c'], 9)], legacy: [], legacyOptions: [] },
     );
+
+    // The 40,000-cell name is past the cap, so INDEX contributes 5 cells (its header) and the name is
+    // written in full followed by one separator; COLUMNS is `c` padded to its 7-cell header.
+    const expectedRow = `      2     9  e       IndexInfo  primary  ${name}  unique      c        ""`;
+    const expected = handBuiltDocument(expectedRow);
+
+    const chunks = chunksOf(envelope);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) expect(chunk.length).toBeLessThan(SPEC_CHUNK_LIMIT);
+    for (const chunk of chunks.slice(0, -1)) {
+      expect(chunk.length).toBeGreaterThanOrEqual(SPEC_CHUNK_FLUSH);
+    }
+    // No chunk boundary may land inside a pair: the writer encodes each chunk separately, so a split
+    // pair would reach the wire as two replacement characters (`src/text/chunks.ts`).
+    for (const chunk of chunks) {
+      const first = chunk.charCodeAt(0);
+      const last = chunk.charCodeAt(chunk.length - 1);
+      expect(first >= 0xdc00 && first <= 0xdfff).toBe(false);
+      expect(last >= 0xd800 && last <= 0xdbff).toBe(false);
+    }
+    // Encoding each chunk on its own is what the writer does; the concatenation must equal the bytes
+    // of the hand-derived document, which a split pair could not (§7.4, §7.5).
+    const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk, 'utf8')));
+    expect(bytes.equals(Buffer.from(expected, 'utf8'))).toBe(true);
+    expect(chunks.join('')).toBe(expected);
   });
 
   it('renders an empty and an absent name as `""` and `-`, never as a bare `-`', () => {
