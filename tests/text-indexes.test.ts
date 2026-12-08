@@ -841,8 +841,17 @@ describe('indexes text — agreement and order (T-27a, T-31)', () => {
         const table = tableOf(text);
         expect(table.rows).toHaveLength(expected.length);
         // An entity with no record prints no table at all — not a header with no rows (§7.1 item 3).
-        if (expected.length === 0) expect(table.header).toBeNull();
-        else expect(table.header).not.toBeNull();
+        if (expected.length === 0) {
+          expect(table.header).toBeNull();
+          // `tableOf()` cannot see a headerless data row: with no `SECTION` line it returns no rows
+          // whatever the physical lines hold. So the branch is also checked against the rendering
+          // itself — every physical line is a note or blank, never a data row (§7.1's line classes).
+          expect(text.split('\n').filter((line) => line !== '' && !line.startsWith('#'))).toEqual(
+            [],
+          );
+        } else {
+          expect(table.header).not.toBeNull();
+        }
 
         const summary = result.summary;
         const records = summary.records;
@@ -883,7 +892,7 @@ describe('indexes text — agreement and order (T-27a, T-31)', () => {
       const text = textOf(envelope);
       expect(rowSignatures(text)).toEqual(expected);
 
-      // A throwaway copy of the rendering with the records of lines 12 and 13 exchanged. The file is
+      // A throwaway copy of the rendering with the records of lines 11 and 12 exchanged. The file is
       // untouched and the renderer is not consulted again: only the printed order changes.
       const lines = text.split('\n');
       expect(lines[2]?.startsWith('      2    11')).toBe(true);
