@@ -1046,6 +1046,11 @@ function* threeChunks(): Generator<string, void, undefined> {
   yield 'C';
 }
 
+/** One plain chunk, so a pull count is exactly the data step plus the `done` step. */
+function* oneChunk(): Generator<string, void, undefined> {
+  yield 'A';
+}
+
 /** An iterable plus the number of times `next()` was called on it. */
 function counting(source: Iterable<string>): {
   readonly iterable: Iterable<string>;
@@ -1091,16 +1096,32 @@ describe('writer — the stdout iterator acquisition point (T-38c)', () => {
 
 describe('writer — the first terminal event wins over a late or later one (T-38d)', () => {
   it('ignores a late ENOSPC callback after the iterator threw on the pull after chunk 1', async () => {
-    const harness = start({ stdoutChunks: () => throwingChunks('pull 2: /secret/path') });
+    // A `false` return from the stderr write suspends the writer in `waitForDrain(stderr, stopped)`
+    // (stdout.ts:371), so the promise is provably unsettled while the late callback is delivered.
+    // Without that suspension the pull loop is synchronous (stdout.ts:313-344) and the run could
+    // already be over, which would make this case prove nothing.
+    const stderr = new ControlledWritable();
+    stderr.behave({ returns: false });
+    const harness = start({ stdoutChunks: () => throwingChunks('pull 2: /secret/path'), stderr });
+    const track = tracking(harness.done);
 
-    // Chunk `A` is written and its callback is outstanding when the second pull throws.
+    // Chunk `A` is written, its callback is outstanding, and the second pull has thrown.
     await flush();
-    harness.stdout.complete(0, codedError('ENOSPC'));
+    expect(track.resolved()).toBe(false);
 
-    await expect(harness.done).resolves.toBe(70);
+    // The late callback arrives while the writer is still suspended: pre-settlement by proof.
+    harness.stdout.complete(0, codedError('ENOSPC'));
+    await flush();
+    expect(track.resolved()).toBe(false);
+
+    // Only `'drain'` releases the suspension; a successful callback would not (stdout.ts:370-371).
+    stderr.emit('drain');
+
+    await expect(track.done).resolves.toBe(70);
     expect(harness.stdout.chunks).toEqual(['A']);
     // The late write error is ignored: no `WR` line, and the state stays `generation-failed`.
     expect(harness.stderr.chunks.join('')).toBe(`${D}${GENERATION_FAILED}`);
+    expect(harness.stderr.chunks.join('')).not.toContain(CANNOT_WRITE('ENOSPC'));
   });
 
   it('never calls next() again after a stdout write failure (row 2)', async () => {
@@ -1270,12 +1291,22 @@ describe('writer — the ordered combinations of §9.2 B (T-38g)', () => {
   it('row 8 variant: the same source with an early close still exits 74', async () => {
     const stderr = new ControlledWritable();
     stderr.destroyed = true;
-    const harness = start({ stderr, stderrLines: () => throwingLines() });
+    // One chunk, so the pulls are exactly: the data step and the `done` step.
+    const pulls = counting(oneChunk());
+    const harness = start({
+      stderr,
+      stdoutChunks: () => pulls.iterable,
+      stderrLines: () => throwingLines(),
+    });
 
     harness.stdout.emit('close');
 
     // A stdout write failure outranks an observed stderr generation failure.
     await expect(harness.done).resolves.toBe(74);
+    // `A` and `done`: the loop stopped after the early close and never pulled again.
+    expect(pulls.pulls()).toBe(2);
+    // A destroyed stderr is never written to, so the observed throw adds no byte at all.
     expect(stderr.chunks).toEqual([]);
+    expect(stderr.delivered).toBe(0);
   });
 });

@@ -43,7 +43,6 @@ import {
   OUTPUT_GENERATION_FAILED_LINE,
 } from '../src/io/stdout.js';
 import type { JsonIndexesEnvelope } from '../src/json/index.js';
-import { encodeJson } from '../src/json/index.js';
 import { strictReplacer } from '../src/json/serialize.js';
 import type { IntegrationPipeline } from '../src/pipeline.js';
 import { createPipeline } from '../src/pipeline.js';
@@ -313,6 +312,13 @@ const TABLES_PIPELINE: IntegrationPipeline = createPipeline(DEFAULT_RESOURCE_BUD
 interface RunResult {
   readonly code: WriteOutcome | 4;
   readonly stdout: string;
+  /**
+   * The same bytes, one entry per `write()` the command issued (§7.7 B-3).
+   *
+   * Test-only visibility into the writer's boundaries: `stdout` is what the stream ended up with,
+   * `stdoutChunks` is how it got there. Nothing in the module can see or set it.
+   */
+  readonly stdoutChunks: readonly string[];
   readonly stderr: string;
   readonly phases: readonly (0 | 1 | 4 | 70)[];
 }
@@ -338,7 +344,13 @@ async function run(options: {
       phases.push(phase);
     },
   });
-  return { code, stdout: stdout.chunks.join(''), stderr: stderr.chunks.join(''), phases };
+  return {
+    code,
+    stdout: stdout.chunks.join(''),
+    stdoutChunks: [...stdout.chunks],
+    stderr: stderr.chunks.join(''),
+    phases,
+  };
 }
 
 /** Run one staged fixture and always clean it up. */
@@ -590,6 +602,10 @@ describe('runIndexesCommand — selection (§5.2)', () => {
   it('writes no document and one exact line for every selection failure (T-18)', async () => {
     const cases: readonly (readonly [fixture: string, name: string, line: string])[] = [
       ['txt-01', 'nope', 'a5er: error: no object is named "nope"\n'],
+      // The operand is argv text and may carry a control code point: `quoteArg` states it as
+      // `\uXXXX` (lowercase), so the terminal sees the escape rather than the character. The line
+      // below is written by hand from that rule, never produced by calling `quoteArg` (§5.2, §7.3).
+      ['txt-01', 'AB\u0001C', 'a5er: error: no object is named "AB\\u0001C"\n'],
       [
         'sem-06',
         'view_with_lname',
@@ -607,10 +623,13 @@ describe('runIndexesCommand — selection (§5.2)', () => {
       await withFixture(fixture, async (path) => {
         for (const format of ['text', 'json'] as const) {
           const result = await run({ path, name, format });
-          expect(result.code, `${fixture} ${format}`).toBe(4);
-          expect(result.stdout, `${fixture} ${format}`).toBe('');
-          expect(result.stderr, `${fixture} ${format}`).toBe(line);
-          expect(result.phases, `${fixture} ${format}`).toEqual([4]);
+          expect(result.code, `${fixture} "${name}" ${format}`).toBe(4);
+          expect(result.stdout, `${fixture} "${name}" ${format}`).toBe('');
+          expect(result.stderr, `${fixture} "${name}" ${format}`).toBe(line);
+          expect(result.phases, `${fixture} "${name}" ${format}`).toEqual([4]);
+          // The escape is in the line, so the raw code point is nowhere on either stream.
+          expect(result.stderr.includes('\u0001'), `${fixture} "${name}" ${format}`).toBe(false);
+          expect(result.stdout.includes('\u0001'), `${fixture} "${name}" ${format}`).toBe(false);
         }
       });
     }
@@ -1166,9 +1185,24 @@ describe('runIndexesCommand — a failing stderr stream keeps the original code 
 
 /* ── T-25c: the extreme record through the command, on the existing profile ──────────────────── */
 
-/** One index name and one column list of 200,001 characters each, built per test (§11.2 T-25c). */
+/** §7.2's alignment cap: a cell wider than this contributes nothing to its column's width. */
+const ALIGN_CAP = 48;
+
+/**
+ * One 200,001-character index name and 200,001 **distinct** column names, built per test (§11.2
+ * T-25c).
+ *
+ * The column cell is the names joined by `,` with no space, so it is 1,488,897 characters — far past
+ * the 48-cell cap, which therefore contributes nothing to that column's width and is written in full
+ * with no padding (§7.2). The names are distinct, so `split(',')` counts them exactly. Nothing here
+ * is registered as a fixture and no `GENERATED_BUILDERS` entry exists for it.
+ */
+const WIDE_COLUMN_NAMES: readonly string[] = Array.from(
+  { length: 200_001 },
+  (_, index) => `c${String(index)}`,
+);
 const WIDE_NAME = 'i'.repeat(200_001);
-const WIDE_COLUMNS = Array.from({ length: 200_001 }, (_, index) => `c${String(index)}`).join(',');
+const WIDE_COLUMNS = WIDE_COLUMN_NAMES.join(',');
 const WIDE_INDEX_LINE = `IndexInfo="${WIDE_NAME}",0,"${WIDE_COLUMNS}",""`;
 
 const WIDE_LINES: readonly string[] = [
@@ -1182,11 +1216,98 @@ const WIDE_LINES: readonly string[] = [
   'Position="Main",100,100',
 ];
 
+/** `text` right-aligned in `width` cells — §7.2's numeric columns (`SECTION`, `LINE`). */
+function padLeft(text: string, width: number): string {
+  return ' '.repeat(Math.max(0, width - text.length)) + text;
+}
+
+/** `text` left-aligned in `width` cells — §7.2's name and fixed-vocabulary columns. */
+function padRight(text: string, width: number): string {
+  return text + ' '.repeat(Math.max(0, width - text.length));
+}
+
+/**
+ * What one cell contributes to its column's width (§7.2).
+ *
+ * This document is ASCII, so a code unit is a display cell here; `pname`/`INDEX`/`COLUMNS` past the
+ * cap contribute nothing and are written in full, which is why the two enormous cells leave the
+ * header widths at their own lengths.
+ */
+function alignWidth(rendered: string): number {
+  return rendered.length <= ALIGN_CAP ? rendered.length : 0;
+}
+
+/**
+ * The whole text document of T-25c, hand-derived from §7.1 (line classes and order), §7.2 (the
+ * header, the cell order, right/left alignment and the 48-cell cap) and §7.5 (the notes and their
+ * print conditions) over the literals above.
+ *
+ * Nothing here calls `renderIndexesText` or reads the command's output: the widths are numbers
+ * computed from the cells' own lengths, and the long cells appear exactly once each, in order.
+ */
+const WIDE_EXPECTED_TEXT = ((): string => {
+  const separator = '  ';
+  const widths = {
+    section: Math.max('SECTION'.length, '2'.length),
+    line: Math.max('LINE'.length, '8'.length),
+    entity: Math.max('ENTITY'.length, 'wide'.length),
+    source: Math.max('SOURCE'.length, 'IndexInfo'.length),
+    role: Math.max('ROLE'.length, 'primary'.length),
+    index: Math.max('INDEX'.length, alignWidth(WIDE_NAME)),
+    uniqueness: Math.max('UNIQUENESS'.length, 'non-unique'.length),
+    columns: Math.max('COLUMNS'.length, alignWidth(WIDE_COLUMNS)),
+  };
+  const header = [
+    padRight('SECTION', widths.section),
+    padRight('LINE', widths.line),
+    padRight('ENTITY', widths.entity),
+    padRight('SOURCE', widths.source),
+    padRight('ROLE', widths.role),
+    padRight('INDEX', widths.index),
+    padRight('UNIQUENESS', widths.uniqueness),
+    padRight('COLUMNS', widths.columns),
+    // `TEXT` is last and never padded (§7.2).
+    'TEXT',
+  ].join(separator);
+  // A cell past the cap is written in full with no padding, so the two long cells go in whole.
+  const row = [
+    padLeft('2', widths.section),
+    padLeft('8', widths.line),
+    padRight('wide', widths.entity),
+    padRight('IndexInfo', widths.source),
+    padRight('primary', widths.role),
+    WIDE_NAME,
+    padRight('non-unique', widths.uniqueness),
+    WIDE_COLUMNS,
+    '""',
+  ].join(separator);
+
+  return (
+    [
+      '# status: ok',
+      header,
+      row,
+      '# indexes: 1 (IndexInfo 1, Index 0, IndexOption 0)',
+      '# entities: 1 (with records 1, without records 0)',
+      '# omitted: views and subtypes declare no indexes (view 0, subtype 0)',
+      SOURCE_LEGEND,
+      TEXT_LEGEND,
+      NOT_SHOWN_LEGEND,
+      '# unsupported: 0',
+      '# diagnostics: 0 (fatal 0, error 0, warning 0, info 0)',
+      // Four key lines: `PageInfo`, `PName`, `IndexInfo`, `Position`; nine physical lines.
+      completenessNote([2, 2, 0, 0], [4, 4, 0], [9, 9, 0]),
+    ].join('\n') + '\n'
+  );
+})();
+
 describe('runIndexesCommand — a 200,001-character name and 200,001 columns (T-25c)', () => {
   it('admits the document on the existing tables profile and streams it within the chunk bound', async () => {
-    // The shape this case is about, asserted before the run: characters, not a count of records.
+    // The shape this case is about, asserted before the run: characters and names, not records.
     expect(WIDE_NAME).toHaveLength(200_001);
+    expect(WIDE_COLUMN_NAMES).toHaveLength(200_001);
     expect(WIDE_COLUMNS.split(',')).toHaveLength(200_001);
+    expect(WIDE_COLUMNS).toHaveLength(1_488_897);
     expect(WIDE_INDEX_LINE.length).toBeGreaterThan(1_600_000);
 
     await withInline(WIDE_LINES, async (path) => {
@@ -1198,8 +1319,7 @@ describe('runIndexesCommand — a 200,001-character name and 200,001 columns (T-
       expect(WIDE_INDEX_LINE.length).toBeLessThan(DEFAULT_LIMITS.maxLineLength);
       expect(WIDE_LINES).toHaveLength(9);
 
-      // The JSON oracle is the encoder's own contract (§11.2 T-25a): `JSON.stringify` with the
-      // strict replacer plus one LF, over the document the projection builds from the same input.
+      // ── JSON: the encoder's own contract (§11.2 T-25a) plus the record field by field ───────
       const input = TABLES_PIPELINE(path);
       const integration = integrate(input);
       const document = buildIndexesEnvelope(input, integration, { path });
@@ -1207,23 +1327,41 @@ describe('runIndexesCommand — a 200,001-character name and 200,001 columns (T-
       const pipeline: IntegrationPipeline = TABLES_PIPELINE;
       const json = await run({ path, format: 'json', pipeline });
       expect(json.code).toBe(0);
+      expect(json.stderr).toBe('');
       expect(json.stdout).toBe(`${JSON.stringify(document, strictReplacer)}\n`);
-      // The strips are the whole cell, not a truncation: the first and last columns are both there.
+
       const parsed = JSON.parse(json.stdout) as JsonIndexesEnvelope;
       const record = parsed.result?.entities[0]?.indexes.canonical[0];
       expect(record?.name.value).toHaveLength(200_001);
       expect(record?.name.value).toBe(WIDE_NAME);
+      // Every column, in declared order — not just the two ends of the list.
       expect(record?.columns).toHaveLength(200_001);
-      expect(record?.columns[0]?.value).toBe('c0');
-      expect(record?.columns.at(-1)?.value).toBe('c200000');
+      expect(record?.columns.map((column) => column.value)).toEqual([...WIDE_COLUMN_NAMES]);
 
+      // The boundaries the writer really used: several writes, each inside the 262,144 bound.
+      expect(json.stdoutChunks.length).toBeGreaterThan(1);
+      for (const chunk of json.stdoutChunks) expect(chunk.length).toBeLessThan(262_144);
+      expect(json.stdoutChunks.join('')).toBe(json.stdout);
+
+      // ── text: the whole document, byte for byte, then the same write boundaries ─────────────
       const text = await run({ path, pipeline });
       expect(text.code).toBe(0);
-      // One row, one record, and no chunk anywhere near the cap.
-      const rows = text.stdout.split('\n').filter((line) => /^\s+2\s+\d+\s+wide\s/.test(line));
+      expect(text.stderr).toBe('');
+      expect(text.stdout).toBe(WIDE_EXPECTED_TEXT);
+      expect(text.stdout.endsWith('dropped 0\n')).toBe(true);
+
+      expect(text.stdoutChunks.length).toBeGreaterThan(1);
+      for (const chunk of text.stdoutChunks) expect(chunk.length).toBeLessThan(262_144);
+      expect(text.stdoutChunks.join('')).toBe(text.stdout);
+      // Exactly one data row, and the long cells are whole inside it rather than truncated.
+      // The prefix is §7.2's alignment over the fixture text: section 2 in 7 cells, the record's
+      // key line 8 in 4 cells, `wide` in 6.
+      const rows = text.stdout
+        .split('\n')
+        .filter((line) => line.startsWith('      2     8  wide    '));
       expect(rows).toHaveLength(1);
-      expect(text.stdout).toContain('# indexes: 1 (IndexInfo 1, Index 0, IndexOption 0)');
-      for (const chunk of encodeJson(document)) expect(chunk.length).toBeLessThan(262_144);
+      expect(rows[0]).toContain(WIDE_NAME);
+      expect(rows[0]).toContain(WIDE_COLUMNS);
     });
   }, 120_000);
 });
