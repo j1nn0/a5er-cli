@@ -1046,11 +1046,6 @@ function* threeChunks(): Generator<string, void, undefined> {
   yield 'C';
 }
 
-/** One plain chunk, so a pull count is exactly the data step plus the `done` step. */
-function* oneChunk(): Generator<string, void, undefined> {
-  yield 'A';
-}
-
 /** An iterable plus the number of times `next()` was called on it. */
 function counting(source: Iterable<string>): {
   readonly iterable: Iterable<string>;
@@ -1291,19 +1286,19 @@ describe('writer — the ordered combinations of §9.2 B (T-38g)', () => {
   it('row 8 variant: the same source with an early close still exits 74', async () => {
     const stderr = new ControlledWritable();
     stderr.destroyed = true;
-    // One chunk, so the pulls are exactly: the data step and the `done` step.
-    const pulls = counting(oneChunk());
+    // The counted source is stderr's: the first pull yields `D` and the second is the pull that
+    // throws, so the count states what the diagnostics source was asked for.
+    const pulls = counting(throwingLines());
     const harness = start({
       stderr,
-      stdoutChunks: () => pulls.iterable,
-      stderrLines: () => throwingLines(),
+      stderrLines: () => pulls.iterable,
     });
 
     harness.stdout.emit('close');
 
     // A stdout write failure outranks an observed stderr generation failure.
     await expect(harness.done).resolves.toBe(74);
-    // `A` and `done`: the loop stopped after the early close and never pulled again.
+    // `D` and the throwing pull: the destroyed transport never caused a second delivery request.
     expect(pulls.pulls()).toBe(2);
     // A destroyed stderr is never written to, so the observed throw adds no byte at all.
     expect(stderr.chunks).toEqual([]);
