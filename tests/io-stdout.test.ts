@@ -71,6 +71,8 @@ class ControlledWritable extends EventEmitter implements OutputStream {
   #default: WriteBehaviour = { returns: true };
   errored: Error | null = null;
   destroyed = false;
+  /** Code units a `write()` accepted; a call that threw synchronously delivered none of its chunk. */
+  delivered = 0;
 
   /** Record the chunk, hold the callback, and do whatever the test chose for this call. */
   write(chunk: string, callback: (error?: Error | null) => void): boolean {
@@ -80,7 +82,9 @@ class ControlledWritable extends EventEmitter implements OutputStream {
     const behaviour = this.#behaviours[index] ?? this.#default;
 
     if (behaviour.emitsError !== undefined) this.emit('error', behaviour.emitsError);
+    // A synchronous throw means the chunk never left this process (§9.2 B's `sync-throw`).
     if (behaviour.throws !== undefined) throw behaviour.throws;
+    this.delivered += chunk.length;
     return behaviour.returns ?? true;
   }
 
@@ -1010,4 +1014,268 @@ describe('writer — §7.7 B-3: the six heavy stderr sources', () => {
     expect(written).toBe(expected.join(''));
     expect(written.split('\n')).toHaveLength(30_001);
   }, 120_000);
+});
+
+/* ── the ordered failure combinations and the remaining throw points ─────────────────────────
+ *
+ * `docs/proposals/indexes-command.md` §9.2 B rows 3, 5a, 5b, 5c, 6, 7b, 7c, 7d and 8, plus the two
+ * facts §11.2 T-38c and T-38d add (the iterator *acquisition* point and "no `next()` after a stdout
+ * failure"). The rows that are already pinned are not repeated here: row 4's order and `EIO` variant
+ * (§7.3 R-6, R-22 above), row 5d (R-17), row 7a (the lines factory) and the non-throwing half of
+ * row 8 (R-23 and its variant b). The three stderr-source throw points of T-38e are R-15/R-16/R-17
+ * and the three-point block above.
+ *
+ * `big` is one line-source element of exactly 65,536 code units, so `bufferedLines` yields a chunk
+ * after it and the difference between rows 5a and 5b — was the generator resumed far enough to
+ * throw? — is observable in the exit code alone.
+ */
+
+/** One line-source element of exactly 65,536 code units: the flush threshold, once. */
+const BIG = 'b'.repeat(65_536);
+
+/** A generator that yields its elements and then throws, so the throw point is chosen by count. */
+function* yieldingThenThrowing(...elements: readonly string[]): Generator<string, void, undefined> {
+  for (const element of elements) yield element;
+  throw new Error('/secret/path: file text');
+}
+
+/** Three plain chunks, for the "no `next()` after a write failure" case. */
+function* threeChunks(): Generator<string, void, undefined> {
+  yield 'A';
+  yield 'B';
+  yield 'C';
+}
+
+/** An iterable plus the number of times `next()` was called on it. */
+function counting(source: Iterable<string>): {
+  readonly iterable: Iterable<string>;
+  pulls(): number;
+} {
+  let pulls = 0;
+  return {
+    iterable: {
+      [Symbol.iterator](): Iterator<string> {
+        const iterator = source[Symbol.iterator]();
+        return {
+          next(): IteratorResult<string> {
+            pulls += 1;
+            return iterator.next();
+          },
+        };
+      },
+    },
+    pulls: () => pulls,
+  };
+}
+
+/** An iterable whose `[Symbol.iterator]()` throws, for T-38c's acquisition point. */
+function uniterableChunks(message: string): Iterable<string> {
+  return {
+    [Symbol.iterator](): Iterator<string> {
+      throw new Error(message);
+    },
+  };
+}
+
+describe('writer — the stdout iterator acquisition point (T-38c)', () => {
+  it('reports a throw from [Symbol.iterator]() as 70 with no write', async () => {
+    const harness = start({ stdoutChunks: () => uniterableChunks('acquisition: /secret/path') });
+
+    await expect(harness.done).resolves.toBe(70);
+    expect(harness.stdout.chunks).toEqual([]);
+    expect(harness.stderr.chunks.join('')).toBe(`${D}${GENERATION_FAILED}`);
+    // The throw is guarded, so it never escapes as a rejection or as prose.
+    expect(harness.stderr.chunks.join('')).not.toContain('/secret/path');
+  });
+});
+
+describe('writer — the first terminal event wins over a late or later one (T-38d)', () => {
+  it('ignores a late ENOSPC callback after the iterator threw on the pull after chunk 1', async () => {
+    const harness = start({ stdoutChunks: () => throwingChunks('pull 2: /secret/path') });
+
+    // Chunk `A` is written and its callback is outstanding when the second pull throws.
+    await flush();
+    harness.stdout.complete(0, codedError('ENOSPC'));
+
+    await expect(harness.done).resolves.toBe(70);
+    expect(harness.stdout.chunks).toEqual(['A']);
+    // The late write error is ignored: no `WR` line, and the state stays `generation-failed`.
+    expect(harness.stderr.chunks.join('')).toBe(`${D}${GENERATION_FAILED}`);
+  });
+
+  it('never calls next() again after a stdout write failure (row 2)', async () => {
+    const pulls = counting(threeChunks());
+    const stdout = new ControlledWritable();
+    stdout.behave({ throws: codedError('ENOSPC') });
+    const harness = start({ stdout, stdoutChunks: () => pulls.iterable });
+
+    await expect(harness.done).resolves.toBe(74);
+    // One pull for `A`; the throw ended the loop, so `B` and `C` were never requested.
+    expect(pulls.pulls()).toBe(1);
+    expect(harness.stdout.chunks).toEqual(['A']);
+    expect(harness.stderr.chunks.join('')).toBe(`${D}${CANNOT_WRITE('ENOSPC')}`);
+  });
+});
+
+describe('writer — a synchronous throw from a stderr write is a transport failure (T-38f)', () => {
+  it('stops stderr without adding a line and keeps the read code', async () => {
+    const stderr = new ControlledWritable();
+    stderr.behave({ throws: codedError('ENOSPC') });
+    const harness = start({ stderr, readCode: 1 });
+
+    harness.stdout.complete(0);
+    harness.stdout.complete(1);
+
+    await expect(harness.done).resolves.toBe(1);
+    // The one attempted line never left the process, and nothing was added behind it.
+    expect(stderr.delivered).toBe(0);
+    expect(stderr.chunks).toHaveLength(1);
+    expect(stderr.chunks.join('')).toBe(D);
+  });
+});
+
+describe('writer — the ordered combinations of §9.2 B (T-38g)', () => {
+  it('row 3: stdout EPIPE plus a throwing stderr source is 70 with D and DIAG', async () => {
+    const harness = start({ stderrLines: () => throwingLines() });
+
+    harness.stdout.complete(0, codedError('EPIPE'));
+
+    await expect(harness.done).resolves.toBe(70);
+    // Both chunks were issued before the callback arrived; the closed state then broke the loop.
+    expect(harness.stdout.chunks).toEqual(['A', 'B']);
+    // No outcome line for a closed reader, but the diagnostics and the failure line are written.
+    expect(harness.stderr.chunks.join('')).toBe(`${D}${DIAGNOSTICS_FAILED}`);
+  });
+
+  it('row 5a: `big` then a throw, first stderr write throws — 70, 0 bytes', async () => {
+    const stderr = new ControlledWritable();
+    stderr.behave({ throws: codedError('EPIPE') });
+    const harness = start({ stderr, stderrLines: () => yieldingThenThrowing(BIG) });
+
+    harness.stdout.complete(0);
+    harness.stdout.complete(1);
+
+    // The generator is resumed after the failed write, so its throw *is* observed: 70.
+    await expect(harness.done).resolves.toBe(70);
+    expect(harness.stdout.chunks).toEqual(['A', 'B']);
+    expect(stderr.delivered).toBe(0);
+    // `DIAG` is suppressed by the stopped transport.
+    expect(stderr.chunks.join('')).not.toContain(DIAGNOSTICS_FAILED);
+  });
+
+  it('row 5b: `big`, `big` then a throw, first stderr write throws — the read code, 0 bytes', async () => {
+    const stderr = new ControlledWritable();
+    stderr.behave({ throws: codedError('EPIPE') });
+    const harness = start({
+      stderr,
+      stderrLines: () => yieldingThenThrowing(BIG, BIG),
+      readCode: 1,
+    });
+
+    harness.stdout.complete(0);
+    harness.stdout.complete(1);
+
+    // The second `big` is yielded and the loop breaks on it, so the throw is never observed.
+    await expect(harness.done).resolves.toBe(1);
+    expect(stderr.delivered).toBe(0);
+    expect(stderr.chunks.join('')).not.toContain(DIAGNOSTICS_FAILED);
+  });
+
+  it('row 5c: a short throwing source with a throwing stderr write — 70, 0 bytes', async () => {
+    const stderr = new ControlledWritable();
+    stderr.behave({ throws: codedError('EPIPE') });
+    const harness = start({ stderr, stderrLines: () => throwingLines() });
+
+    harness.stdout.complete(0);
+    harness.stdout.complete(1);
+
+    // The short source is pulled before the first write, so the throw is observed regardless.
+    await expect(harness.done).resolves.toBe(70);
+    expect(harness.stdout.chunks).toEqual(['A', 'B']);
+    expect(stderr.delivered).toBe(0);
+    expect(stderr.chunks.join('')).not.toContain(DIAGNOSTICS_FAILED);
+  });
+
+  it('row 6: a stdout write failure outranks the stderr generation failure — 74, nothing delivered', async () => {
+    const stderr = new ControlledWritable();
+    stderr.behave({ throws: codedError('EPIPE') });
+    const harness = start({ stderr, stderrLines: () => throwingLines() });
+
+    harness.stdout.complete(0, codedError('ENOSPC'));
+
+    await expect(harness.done).resolves.toBe(74);
+    expect(stderr.delivered).toBe(0);
+    expect(stderr.chunks.join('')).not.toContain(DIAGNOSTICS_FAILED);
+    expect(stderr.chunks.join('')).not.toContain('cannot write to stdout');
+  });
+
+  it('row 7b: a throwing lines factory with a failed stdout writes WR then DIAG and exits 74', async () => {
+    const harness = start({
+      stderrLines: () => {
+        throw new Error('no lines: /secret/path');
+      },
+    });
+
+    harness.stdout.complete(0, codedError('ENOSPC'));
+
+    await expect(harness.done).resolves.toBe(74);
+    // No `D`: the factory threw before a single line was pulled.
+    expect(harness.stderr.chunks.join('')).toBe(`${CANNOT_WRITE('ENOSPC')}${DIAGNOSTICS_FAILED}`);
+  });
+
+  it('row 7c: a throwing lines factory with an early close writes EC then DIAG and exits 74', async () => {
+    const harness = start({
+      stderrLines: () => {
+        throw new Error('no lines: /secret/path');
+      },
+    });
+
+    harness.stdout.emit('close');
+
+    await expect(harness.done).resolves.toBe(74);
+    expect(harness.stderr.chunks.join('')).toBe(`${EARLY_CLOSE}${DIAGNOSTICS_FAILED}`);
+  });
+
+  it('row 7d: as 7b, but the stderr transport also stops — 74 with nothing delivered', async () => {
+    const stderr = new ControlledWritable();
+    stderr.behave({ throws: codedError('EPIPE') });
+    const harness = start({
+      stderr,
+      stderrLines: () => {
+        throw new Error('no lines: /secret/path');
+      },
+    });
+
+    harness.stdout.complete(0, codedError('ENOSPC'));
+
+    await expect(harness.done).resolves.toBe(74);
+    // The `WR` line was attempted and thrown away; `DIAG` is suppressed by the stopped transport.
+    expect(stderr.delivered).toBe(0);
+    expect(stderr.chunks.join('')).not.toContain(DIAGNOSTICS_FAILED);
+  });
+
+  it('row 8: an already-destroyed stderr still pulls a short throwing source — 70', async () => {
+    const stderr = new ControlledWritable();
+    stderr.destroyed = true;
+    const harness = start({ stderr, stderrLines: () => throwingLines() });
+
+    harness.stdout.complete(0);
+    harness.stdout.complete(1);
+
+    // Nothing is written, but the source was pulled and its throw observed, so the exit is 70.
+    await expect(harness.done).resolves.toBe(70);
+    expect(stderr.chunks).toEqual([]);
+  });
+
+  it('row 8 variant: the same source with an early close still exits 74', async () => {
+    const stderr = new ControlledWritable();
+    stderr.destroyed = true;
+    const harness = start({ stderr, stderrLines: () => throwingLines() });
+
+    harness.stdout.emit('close');
+
+    // A stdout write failure outranks an observed stderr generation failure.
+    await expect(harness.done).resolves.toBe(74);
+    expect(stderr.chunks).toEqual([]);
+  });
 });
