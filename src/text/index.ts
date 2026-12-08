@@ -35,4 +35,5 @@ export { CHUNK_FLUSH_UNITS, CHUNK_LIMIT_UNITS, chunkPieces } from './chunks.js';
 export { codePointWidth, displayWidth } from './width.js';
 export type { DisplayWidth } from './width.js';
 export { PNAME_ALIGN_CAP, renderTablesText } from './tables.js';
+export { renderIndexesText } from './indexes.js';
 export { tablesDiagnosticLines } from './diagnostics.js';
