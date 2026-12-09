@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "profile": "indexes",
+  "ceilings": {
+    "composedColumnsUpperBound": 4194304,
+    "relationColumnCountUpperBound": 32768,
+    "entityFieldOccurrences": 500000,
+    "contentLineOccurrences": 1000000,
+    "indexColumnCountUpperBound": 100000
+  },
+  "calibration": {
+    "report": "docs/calibration/indexes-budget-calibration.md",
+    "sha256": "11c1e1a7889aa14d7e43b549b029d3f78301642f3f4ace599027c8cfa83b2341"
+  },
+  "approval": {
+    "decision": "approved",
+    "approver": "j1nn0",
+    "date": "2026-12-10",
+    "url": "https://github.com/j1nn0/a5er-cli/pull/65#issuecomment-7569825252"
+  }
+}
