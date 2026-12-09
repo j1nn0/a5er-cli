@@ -24,12 +24,19 @@ for the dark `indexes` composition's resource budget. It is a **proposal only**.
   hard ulimits (`-Hn -Hc -Hf -Hv`) all `unlimited`.
 - Package manager: pnpm `11.28.12`. `pnpm install --frozen-lockfile` reported
   `Already up to date`, exit 0.
-- Build: `pnpm build` (`tsc -p tsconfig.json`), exit 0. Rebuilt `dist/`
-  (gitignored) files carry mtime `2026-12-09T15:47:28+0900`, after the HEAD
-  commit, proving the measured revision is the rebuilt HEAD revision.
+- Build: `pnpm build` (`tsc -p tsconfig.json`), exit 0, on a clean tree at the
+  named revision `f698f76`. The clean tree plus the named revision plus the
+  successful build — corroborated by rebuilt `dist/` (gitignored) mtimes
+  `2026-12-09T15:47:28+0900` and the byte-identical pilot re-run below — is
+  the measured-revision basis; mtime alone is not claimed as proof.
 - Behaviour proof: one Unit 1 pilot (`shape-c-dispersed.a5er`, text, pilot
   budget) re-run on the rebuilt revision produced byte-identical results to the
   pre-rebuild run (exit 0, measured 300, stdout 5235 B).
+- Present checkout adds only this report file on top of the measured revision
+  (`git diff f698f76 HEAD` shows no `src/` change), so every measured figure
+  keeps `f698f76` as its basis. WU-7B follow-up runs (§§7.5, 12–13) used
+  `/tmp/wu7b/review/dist`, whose sources are identical to the measured
+  revision's `src/` (diff clean).
 - Run commands (all under `/tmp`, nothing committed):
   `node /tmp/wu7a-gen.mjs`, `node /tmp/wu7a-gen2-scale.mjs`,
   `node /tmp/wu7a-gen3-boundary.mjs` (generators);
@@ -37,7 +44,10 @@ for the dark `indexes` composition's resource budget. It is a **proposal only**.
   --report-file … --format text|json --budget '<budget JSON>'` (one isolated
   child process per measurement);
   `node /tmp/wu7a-runner-parent*.mjs` (sequential drivers, per-run timeout
-  60 s in Units 1–2 pilots, 300 s in Unit 2 ladder and Unit 3).
+   60 s in Units 1–2 pilots, 300 s in Unit 2 ladder and Unit 3). WU-7B follow-up
+   used `/tmp/wu7b/scripts/{gen.py,child.mjs,parent.mjs,mkjobs.py,measure-probe.mjs}`
+   with per-platform jobs files (`jobs-mac24-*.json`, `jobs-mac26.json`,
+   `jobs-linux24/26.json`) and run logs under `/tmp/wu7b/logs/`.
 - Method (retained per run): each measurement is an independent child process
   through the real `runIndexesCommand` (real Phase A, projection,
   renderer/encoder, writer) into real file streams; parent records wall-clock
@@ -57,7 +67,8 @@ Post-scan ceilings inherited for the `indexes` proposal (D-5a): the prior four
 gates keep the tables values — `composedColumnsUpperBound` 4194304,
 `relationColumnCountUpperBound` 32768, `entityFieldOccurrences` 500000,
 `contentLineOccurrences` 1000000 — compared, for `indexes`, in the fixed order
-composed, relation, index (then the pre-scan pair entityField, contentLine).
+composed, relation, index — after the pre-scan pair entityField, contentLine
+(see §4 for the full gate order).
 `DEFAULT_RESOURCE_BUDGETS` ships only the `envelope` and `tables` profiles;
 there is no `indexes` member, and this report adds none.
 
@@ -87,20 +98,49 @@ envelope, and exit 1.
   `integrate`, and `measure` from the rebuilt `dist/` and injects
   `createPipeline(withResourceBudget(...))`. No CLI, no `COMMAND_TABLE`, no
   `dist/cli.js` `indexes` invocation exists, so the runner is the only driver.
+- Pipeline order under test (see `src/pipeline.ts`): `loadSource` → pre-scan
+  admission (`measureSourceShape`/`admitShape`) → `scanSource` →
+  `measure(scan)` → post-scan admission (`admit`) →
+  `classify`/`derivePartialSemantics`. A refused document passes `scanSource`
+  and `measure(scan)` — the computation happens — and is then refused at
+  post-scan admission; the refused arm retains no scan, classification, or
+  semantics, so a post-hoc `measure()` on the refused input is impossible by
+  construction (this is why the WU-7A runner records `measured: null` for
+  K+1; the K+1 observation is instead probed independently, see §§11–12).
 - One isolated child process per run, sequential, one at a time; per-run
   timeout (60 s pilots, 300 s ladder/boundary); `/tmp` disk monitored per run;
   stop at the first safety cap with the stop reason (never hit; see §7).
-- Peak RSS is observed externally (`ru_maxrss`); the child additionally reports
-  heap before/after with the stated limit that it is **not** a peak: the
-  pipeline is synchronous (`(path) => IntegrationInput`), so in-process
-  interval timers cannot fire mid-run, and `heap.after` shows settled leftovers,
-  not the mid-run peak (second envelope copy, transient decode arrays).
+- Peak RSS is observed externally (`ru_maxrss`, bytes): via `/usr/bin/time -l`
+  on macOS, via process-self `getrusage` on Linux (different observers; see
+  §13). The child additionally reports heap before/after with the stated limit
+  that it is **not** a peak: the pipeline is synchronous
+  (`(path) => IntegrationInput`), so in-process interval timers cannot fire
+  mid-run, and `heap.after` shows settled leftovers, not the mid-run peak
+  (second envelope copy, transient decode arrays).
 - Output integrity: writer-chunk byte sum versus file size must match
   (`counted==file`); exit code, `onPhaseACode`, stderr bytes, diagnostic
   counter/observed/ceiling, and completeness are recorded per run.
-- Approximations are labeled: wall figures carry ~3% run-to-run variance
-  (observed: D-100k json 3637 ms vs 3733 ms); all figures are single-platform
-  (see §2); ratios are computed, not measured absolutes, where stated.
+- Approximations are labeled: wall figures vary run to run (e.g. D-100k json
+  3637 ms vs 3733 ms on the same host); no uniform variance figure is claimed.
+  All figures are single-platform (see §2); ratios are computed, not measured
+  absolutes, where stated.
+- Instrumented runs (WU-7B follow-up, macOS) add, in the same child process:
+  `v8.GCProfiler` pre-GC `usedHeapSize` maxima, per-chunk `used_heap_size`
+  samples (`pipeline-start`, `phaseA-end`, `stdout/stderr-write-N`,
+  `after-finish`), phase-A-end and exit heaps, and `--trace-gc` cross-check
+  runs (normal mode plus the flag; same exits and outputs). Observed heap
+  maxima are reported as observed maxima, never as bounds for arbitrary
+  inputs; instrumented-run wall times are never used as normal-run
+  performance figures (see §7.5).
+- The WU-7A runner performed its independent character rescan, shape walk,
+  `measure()`, and `integrate()` in the same child process as the command,
+  so its `ru_maxrss` includes harness allocations (e.g. full-text split
+  arrays) and may overstate the command-only peak — i.e. it is
+  conservative-side for ceiling purposes. The WU-7B runner performs no
+  independent rescan in-process (validation reads files after the run).
+- JSON stdout bytes include the echoed input path (`source.path`): a
+  28-character versus 39-character input path changes the K json output by
+  exactly the 11-byte path-length delta (17322063 B vs 17322074 B).
 
 ## 5. Synthetic input generators
 
@@ -112,6 +152,12 @@ LF newlines, and contain no real data. No `.a5er` file is committed.
   (`/tmp/wu7a-data2/`, 26 runs with text+json).
 - `/tmp/wu7a-gen3-boundary.mjs` (Unit 3): exact-K / exact-K+1 pair
   (`/tmp/wu7a-data3/`), 42 ms wall for both docs plus recipes and SHA-256.
+- `/tmp/wu7b/scripts/gen.py` (WU-7B): independent regeneration of the 13-fixture
+  ladder plus 3 supplementary within-K fixtures (`A-99997-5-100k`, `C-16666`,
+  `D-33333`) and the unchanged boundary-pair inputs; prints per-file bytes,
+  SHA-256, lines, maxLineLength, and the independent counters of §6.
+  Byte-identical where shapes overlap (e.g. `B-20000` reproduces
+  `k100000.a5er`, SHA-256 `e28b3db7…`).
 
 Raw-value construction: a canonical line is
 `IndexInfo="<name>",<flag>,"<col1>,<col2>,…","<option>"`; a legacy line is
@@ -122,26 +168,31 @@ value after `IndexInfo=` / `Index=`, including name/flag/option separators.
 ## 6. Workload shapes and independent observation formulas
 
 - Shape A, wide-column-list (incl. long index/column names): one entity, one
-  canonical `IndexInfo` with N data columns. Observed = N + 3.
+  canonical `IndexInfo` with N data columns. Observed = N + 3 (1 occurrence +
+  N + 2 commas: name, flag, N − 1 in-list, option).
 - Shape B, many-index-occurrences (short indexes, repeated keys): M canonical
-  2-data-column lines in one entity. Observed = 5M.
+  2-data-column lines in one entity. Observed = 5M (M occurrences + 4M commas).
 - Shape C, many-entities dispersed: E entities with one 3-data-column
-  canonical line each. Observed = 6E.
+  canonical line each. Observed = 6E (E occurrences + 5E commas).
 - Shape D, legacy-heavy (split/join, `S_LEGACY_KEY`/`S_DUPLICATE_KEY`):
-  L legacy 2-data-column `Index=` lines. Observed = 3L.
-- Independent formula (truth check every run): observed =
-  1 + total commas over `IndexInfo=`/`Index=` raw values, recomputed by an
-  independent character scan; it must equal
-  `measure()`'s `counters.indexColumnCountUpperBound`. Early generator
-  expectations that counted only in-list commas were wrong (e.g. 200 not 203)
-  and were corrected on the record; measured==independent in every run.
+  L legacy 2-data-column `Index=` lines. Observed = 3L (L occurrences + 2L
+  commas). A zero-comma raw value still observes 1 (e.g. the low-comma
+  legacy shape of §7.5: 100000 occurrences + 0 commas = 100000).
+- Independent formula (truth check every admitted run): observed = Σ over the
+  exact `IndexInfo`/`Index` occurrences in `[Entity]` sections of (1 + commas
+  in that occurrence's raw value), equivalently numberOfOccurrences +
+  totalCommas, recomputed by an independent character scan; it must equal
+  `measure()`'s `counters.indexColumnCountUpperBound` (K: 20000 + 80000 =
+  100000; K+1: 20000 + 80001 = 100001). Early generator expectations that
+  counted only in-list commas were wrong (e.g. 200 not 203) and were
+  corrected on the record; measured==independent in every admitted run.
 - Relation to T-25c: committed `tests/indexes-command.test.ts:1186-1400` is
   the single-huge-line extreme — one 200001-character index name, 200001
   distinct columns, `WIDE_INDEX_LINE` 1688918 chars, staged file 1689040
   bytes, 9 lines, exit 0 both formats. Its derived observation is
-  1 + (1 + 1 + 200000 + 1) = 200004. T-25c runs on `TABLES_PIPELINE`, which
+  1 occurrence + (1 + 1 + 200000 + 1) commas = 200004. T-25c runs on `TABLES_PIPELINE`, which
   never reads `indexColumnCountUpperBound`, so no candidate K affects that
-  test. The A-200k ladder rung (single 1.6 MB line, obs 200000) is this
+  test. The A-200k ladder rung (single ≈1.6 MB line, ≈1.5 MiB, obs 200000) is this
   unit's independent T-25c-scale verification.
 
 ## 7. Measurement results
@@ -151,11 +202,11 @@ value after `IndexInfo=` / `Index=`, including name/flag/option separators.
 | run | shape | format | src bytes/lines/maxLine | canon/legacy/ent/dec | indep/meas | prior-4 observed | wall parent/child | peakRSS | heap before→after (NOT peak) | stdout B | stderr B |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 01 | A wide + long names | text | 2146/10/2026 | 1/0/1/1 | 203/203 | comp 0, rel 0, entF 0, contL 6 | 60.2/6.5 ms | 67272704 | 7549504→8246568 | 3032 | 0 |
-| 02 | A wide + long names | json | 2146/10/2026 | 1/0/1/1 | 203/203 | comp 0, rel 0, entF 0, contL 6 | 53.5/8.4 ms | 66125824 | ~7.5M→~8.3M | 28724 | 0 |
-| 03 | B repeated keys | text | 7719/209/41 | 200/0/1/200 | 1000/1000 | comp 0, rel 0, entF 0, contL 205 | 54.9/10.7 ms | 70418432 | ~7.6M→~9.9M | 16777 | 0 |
-| 04 | B repeated keys | json | 7719/209/41 | 200/0/1/200 | 1000/1000 | comp 0, rel 0, entF 0, contL 205 | 70.4/24.2 ms | 73613312 | ~7.5M→~10.5M | 164131 | 0 |
-| 05 | C dispersed | text | 4722/255/42 | 50/0/50/50 | 300/300 | comp 0, rel 0, entF 0, contL 202 | 53.4/8.7 ms | 69566464 | ~7.5M→~11.5M | 5235 | 0 |
-| 06 | C dispersed | json | 4722/255/42 | 50/0/50/50 | 300/300 | comp 0, rel 0, entF 0, contL 202 | 61.6/10.0 ms | 70238208 | ~7.5M→~11.9M | 59522 | 0 |
+| 02 | A wide + long names | json | 2146/10/2026 | 1/0/1/1 | 203/203 | comp 0, rel 0, entF 0, contL 6 | 53.5/8.4 ms | 66125824 | 7545992→9527400 | 28724 | 0 |
+| 03 | B repeated keys | text | 7719/209/41 | 200/0/1/200 | 1000/1000 | comp 0, rel 0, entF 0, contL 205 | 54.9/10.7 ms | 70418432 | 7742416→12199640 | 16777 | 0 |
+| 04 | B repeated keys | json | 7719/209/41 | 200/0/1/200 | 1000/1000 | comp 0, rel 0, entF 0, contL 205 | 70.4/24.2 ms | 73613312 | 7746984→10801496 | 164131 | 0 |
+| 05 | C dispersed | text | 4722/255/42 | 50/0/50/50 | 300/300 | comp 0, rel 0, entF 0, contL 202 | 53.4/8.7 ms | 69566464 | 7680104→11682992 | 5235 | 0 |
+| 06 | C dispersed | json | 4722/255/42 | 50/0/50/50 | 300/300 | comp 0, rel 0, entF 0, contL 202 | 61.6/10.0 ms | 70238208 | 7910752→10526320 | 59522 | 0 |
 | 07 | D legacy | text | 5997/213/41 | 0/200/1/200 leg | 600/600 | comp 0, rel 0, entF 0, contL 209 | 57.0/14.0 ms | 71401472 | 7669304→9934800 | 23151 | 0 |
 | 08 | D legacy | json | 5997/213/41 | 0/200/1/200 leg | 600/600 | comp 0, rel 0, entF 0, contL 209 | 75.9/31.7 ms | 71958528 | 7665856→10466880 | 273514 | 0 |
 
@@ -167,45 +218,133 @@ Text total 48195 B vs json total 525891 B, ratio 10.912 (pilot scale).
 
 ### 7.2 Scaling table (Unit 2, pilot budget; every rung admitted, exit 0)
 
-| shape | obs (measured) | text wallC | text out | text RSS | json wallC | json out | json RSS | json/text |
+| shape | obs (measured) | text wallC | text out | text RSS (MiB) | json wallC | json out | json RSS (MiB) | json/text |
 |---|---|---|---|---|---|---|---|---|
-| A wide | 200 | 7 ms | 2995 B | 63.6 MB | 9 ms | 28289 B | 62.9 MB | 9.4x |
-| A wide | 10000 | 23 ms | 61987 B | 81.8 MB | 169 ms | 1224466 B | 85.4 MB | 19.8x |
-| A wide | 50000 | 80 ms | 351979 B | 112.6 MB | 756 ms | 6254443 B | 107.2 MB | 17.8x |
-| A wide | 200000 (T-25c scale) | 293 ms | 1601973 B | 245.0 MB | 2947 ms | 25604424 B | 234.4 MB | 16.0x |
-| B many-occ | 1000 | 10 ms | 17983 B | 67.9 MB | 25 ms | 167730 B | 69.7 MB | 9.3x |
-| B many-occ | 10000 | 44 ms | 170989 B | 107.3 MB | 188 ms | 1697899 B | 98.4 MB | 9.9x |
-| B many-occ | 100000 | 250 ms | 1720996 B | 271.6 MB | 1812 ms | 17322068 B | 235.9 MB | 10.1x |
-| C dispersed | 300 | 10 ms | 5745 B | 66.9 MB | 15 ms | 60817 B | 67.8 MB | 10.6x |
-| C dispersed | 5004 | 45 ms | 80235 B | 102.3 MB | 143 ms | 1027361 B | 109.9 MB | 12.8x |
-| C dispersed | 50004 | 258 ms | 801080 B | 282.5 MB | 1212 ms | 10537771 B | 265.6 MB | 13.2x |
-| D legacy | 600 | 12 ms | 24381 B | 67.6 MB | 31 ms | 279512 B | 68.6 MB | 11.5x |
-| D legacy | 10002 | 66 ms | 386359 B | 109.7 MB | 388 ms | 4685988 B | 104.9 MB | 12.1x |
-| D legacy | 100002 | 475 ms | 3946400 B | 337.4 MB | 3733 ms | 47639606 B | 278.5 MB | 12.1x |
+| A wide | 200 | 7 ms | 2995 B | 63.6 MiB | 9 ms | 28289 B | 62.9 MiB | 9.4x |
+| A wide | 10000 | 23 ms | 61987 B | 81.8 MiB | 169 ms | 1224466 B | 85.4 MiB | 19.8x |
+| A wide | 50000 | 80 ms | 351979 B | 112.6 MiB | 756 ms | 6254443 B | 107.2 MiB | 17.8x |
+| A wide | 200000 (T-25c scale) | 293 ms | 1601973 B | 245.0 MiB | 2947 ms | 25604424 B | 234.4 MiB | 16.0x |
+| B many-occ | 1000 | 10 ms | 17983 B | 67.9 MiB | 25 ms | 167730 B | 69.7 MiB | 9.3x |
+| B many-occ | 10000 | 44 ms | 170989 B | 107.3 MiB | 188 ms | 1697899 B | 98.4 MiB | 9.9x |
+| B many-occ | 100000 | 250 ms | 1720996 B | 271.6 MiB | 1812 ms | 17322068 B | 235.9 MiB | 10.1x |
+| C dispersed | 300 | 10 ms | 5745 B | 66.9 MiB | 15 ms | 60817 B | 67.8 MiB | 10.6x |
+| C dispersed | 5004 | 45 ms | 80235 B | 102.3 MiB | 143 ms | 1027361 B | 109.9 MiB | 12.8x |
+| C dispersed | 50004 | 258 ms | 801080 B | 282.5 MiB | 1212 ms | 10537771 B | 265.6 MiB | 13.2x |
+| D legacy | 600 | 12 ms | 24381 B | 67.6 MiB | 31 ms | 279512 B | 68.6 MiB | 11.5x |
+| D legacy | 10002 | 66 ms | 386359 B | 109.7 MiB | 388 ms | 4685988 B | 104.9 MiB | 12.1x |
+| D legacy | 100002 | 475 ms | 3946400 B | 337.4 MiB | 3733 ms | 47639606 B | 278.5 MiB | 12.1x |
 
-Tendency: load grows roughly linearly with observation on every shape in both
+Tendency: load is consistent with roughly linear growth in observation on every
+shape in both formats over the measured range — finite points cannot prove
+strict linearity beyond it; no cliff through 200k. Per-observation text cost:
 formats; no cliff through 200k. Per-observation text cost: A ~1.5 µs,
 B ~2.4 µs, C ~5 µs (entity overhead at 8334 entities), D ~4.7 µs
 (diagnostics-heavy: 66676 diagnostics at 100k, all info/warning, none on
 stderr). Text amplification: A ~8 B/obs, B ~17 B/obs, C ~16 B/obs,
-D ~39 B/obs. Peak RSS 63–340 MB (node baseline ~63–68 MB); heap.after max
-175 MB (D-100k text).
+D ~39 B/obs. Peak RSS 65978368–353828864 B (≈62.9–337.4 MiB; node baseline ≈62.9–70.2 MiB);
+heap.after max 174782880 B (≈166.7 MiB, D-100k text; NOT a peak).
 
 ### 7.3 Text vs JSON cost at scale
 
 JSON costs ~10–20x the stdout bytes and ~3–8x the wall time of text at equal
 observation (D 12.1x/7.9x, B 10.1x/7.2x, C 13.2x/4.7x, A-200k 16.0x/10.1x).
 The Unit 1 pilot ratio (10.9x) sits inside the scale range. Largest single
-output: D-100k json 47.6 MB in 727 chunks, counted==file, complete.
+output: D-100k json 47639606 B (≈45.4 MiB) in 727 chunks, counted==file,
+complete.
 
 ### 7.4 Failed, stopped, and unmeasured rows
 
-No run failed, stopped, or was re-attempted in any unit: 8/8 pilots and 26/26
-ladder rungs admitted with exit 0; 4/4 boundary executions behaved as designed
-(see §12); no timeout (max child wall 3.7 s vs 300 s cap), no OOM, no abnormal
-exit, no generation failure, no incomplete stdout. Unmeasured (not claimed):
-any platform other than §2's macOS arm64 host, Node 26, and GitHub-hosted
-runner behaviour (see §13).
+No run failed, stopped, or was re-attempted in any unit: 8/8 pilots, 26/26
+ladder rungs, and all WU-7B supplementary runs admitted (or refused, where
+refusal was the expected outcome) with the expected exits; 4/4 boundary
+executions behaved as designed (see §12); no timeout (max normal-run child
+wall 5389 ms vs 300 s cap), no OOM, no abnormal exit, no generation failure,
+no incomplete stdout. Newly measured since the original ladder: macOS Node
+26.14.0 and local Linux aarch64 Docker (Node 24.22.3/26.14.0; NOT
+GitHub-hosted runners) — see §7.5 and §13. Still unmeasured (not claimed):
+Windows, GitHub-hosted runners, x86_64, and anything not listed as measured.
+### 7.5 Supplementary within-K and instrumented measurements (WU-7B)
+
+Supplementary shapes (all synthetic, deterministic, UTF-8 without BOM, LF):
+
+- E1 low-comma legacy-heavy: 100000 × `Index=IX_000001`-style lines (zero
+  commas → 1 obs each) in one entity = 100000; 1600119 B, 100009 lines,
+  maxLine 41. The comma-free extreme of the counter: every occurrence
+  contributes exactly 1.
+- C1 dispersed single-column: 25000 entities × 1 single-column canonical
+  `IndexInfo` (3 commas → 4 obs) = 100000; 2175072 B, 125005 lines,
+  maxLine 41.
+- E2 canonical low-comma: 100000 × bare `IndexInfo="IX_000001"` (0 commas →
+  1 obs) = 100000; 2200119 B, 100009 lines, maxLine 41.
+- C-16666 (`C-16666.a5er`): 16666 entities × 3-data-column canonical lines =
+  99996; 1716670 B, 83335 lines, maxLine 50, SHA-256
+  `a1e8ba8ac60b984b987e072393d2fd51f364d99e2ca19363cb1483982f9215d6`.
+- D-33333 (`D-33333.a5er`): 33333 legacy 2-data-column lines + 4
+  `IndexOption` lines = 99999; 1166852 B, 33346 lines, maxLine 41, SHA-256
+  `67ae6258184e28876ec834459dbd2bdf47727a7ee0051112c93d6f1b71afeba1`.
+- A-99997-5-100k: single 99997-data-column canonical line = 100000; 701090 B,
+  10 lines, maxLine 700970, SHA-256
+  `f99db80a381e17158d0b0e6b3aeff22a225f51164a06c8e321a8d045c6883d8f`.
+- D-33334 (obs 100002) is a near-boundary reference, NOT a within-K value:
+  it refuses under K=100000 (exactly one `E_LIMIT_BUDGET`) and was measured
+  here under the pilot budget for cost comparison only (K-budget runs
+  `n1-D100002-K-text/json` refuse with exit 1, exactly one `E_LIMIT_BUDGET`).
+
+Supplementary normal runs (macOS Node 24.23.0; child wall = normal-run
+performance; heap.after is NOT a peak):
+
+| run (obs) | format | child wall | stdout B | peak RSS B | heap.after B (NOT peak) |
+|---|---|---|---|---|---|
+| E1 low-comma legacy (100000) | text | 987 ms | 12179298 | 563855360 | 380008952 |
+| E1 low-comma legacy (100000) | json | 5388 ms | 86368657 | 397426688 | 238983296 |
+| C1 25k entities (100000) | text | 580 ms | 2051010 | 468975616 | 263197696 |
+| C1 25k entities (100000) | json | 2627 ms | 24812484 | 426229760 | 238056992 |
+| E2 canon low-comma (100000) | text | 840 ms | 8101109 | 517390336 | 318340512 |
+| E2 canon low-comma (100000) | json | 3961 ms | 39835032 | 374554624 | 206189968 |
+| C-99996 (16666 ent) | text | 417 ms | 1600958 | 378585088 | 195086992 |
+| C-99999 (D-33333) | text | 424 ms | 3946281 | 357335040 | 196277288 |
+| C-99996 | json | 2025 ms | 21202761 | 350797824 | 152643960 |
+| D-99999 | json | 3681 ms | 47638169 | 287358976 | 100593552 |
+| A-100k (99997 cols) | text | 137 ms | 701981 | 173506560 | 43886680 |
+| A-100k | json | 1447 ms | 12504454 | 159186944 | 58218744 |
+| D-100002 pilot (ref) | text | 434 ms | 3946400 | 358006784 | 195886656 |
+| D-100002 pilot (ref) | json | 3546 ms | 47639606 | 287096832 | 100269928 |
+
+Cross-run maxima over all within-K measurements (each from a different run;
+never one simultaneous run): peak RSS 563855360 B (E1 text, normal run); max
+observed heap 413300176 B (GC pre-GC `usedHeapSize`, instrumented E1 text
+run — NOT a bound for arbitrary inputs); child wall ≈5389 ms (E1 json,
+normal run 5388 ms; instrumented 5401 ms, not a performance figure); stdout
+86368657 B (E1 json, normal run).
+
+Instrumented heap observations (macOS Node 24.23.0; GC = `v8.GCProfiler`
+pre-GC `usedHeapSize` maxima; samples = per-chunk `used_heap_size`, phase-A
+end and exit heaps; `--trace-gc` cross-check runs `t1-*` passed with
+identical exits and outputs). Observed maxima are reported maxima, never
+bounds; strict instantaneous maxima were not captured; instrumented walls
+are not performance figures:
+
+| run | GC pre-GC max B | samples max B @at | phase-A end B | exit heap B | maxTotal B | maxExternal / arrayBuffers B | peak RSS B |
+|---|---|---|---|---|---|---|---|
+| K text | 153957336 | 153953192@write-17 | 53590632 | 115858424 | 233504768 | 3152423 / 799489 | 282689536 |
+| K json | 116814272 | 116810128@write-123 | 55968880 | 109011936 | 195559424 | 3480149 / 1127213 | 245022720 |
+| K+1 text | 22202400 | 21585848@after-finish | 21461544 | 21663304 | 33505280 | 2497061 / 209667 | 89145344 |
+| K+1 json | 22208376 | 22112696@write-1 | 21449840 | 21690880 | 33767424 | 2497061 / 209667 | 89948160 |
+| A-100k text | 79447776 | 74934192@write-11 | 21632984 | 44109888 | 112214016 | 2693645 / 340714 | 173506560 |
+| A-100k json | 66219528 | 66215384@write-176 | 21556704 | 58733776 | 103858176 | 3597451 / 1310057 | 160251904 |
+| C-99996 text | 228455560 | 228451416@write-21 | 127539576 | 200771744 | 307298304 | 4672447 / 602847 | 384729088 |
+| C-99996 json | 199299792 | 199295648@write-22 | 126682904 | 153391328 | 280100864 | 5065763 / 996160 | 349618176 |
+| D-99999 text | 211321368 | 211316864@write-15 | 78216544 | 203069560 | 289439744 | 4515931 / 1061685 | 359235584 |
+| D-99999 json | 152953984 | 152949840@write-471 | 77473704 | 101228840 | 234962944 | 4712844 / 1193039 | 287326208 |
+| E1 text | 413300176 | 405954800@write-169 | 171914440 | 380755352 | 487047168 | 5408014 / 1454963 | 563855360 |
+| E1 json | 255935096 | 256126872@after-finish | 172101432 | 257267976 | 337362944 | 5146148 / 1193093 | 397426688 |
+| C1 text | 311626864 | 311622720@write-14 | 225375048 | 262668560 | 386449408 | 5196406 / 668403 | 468975616 |
+| C1 json | 261878576 | 261874432@write-19 | 186750904 | 241479912 | 340410368 | 5524140 / 996137 | 426229760 |
+E1/C1 rows pair heap figures from instrumented runs with `ru_maxrss` from the
+paired normal runs (separate processes; same input, same budget). The
+instrumented runs' own process-self `getrusage` maxima were 565837824 B (E1
+text), 416186368 B (E1 json), 466124800 B (C1 text), 421560320 B (C1 json) —
+same ballpark, different runs, never combined with another run's figures.
 
 ## 8. Comparison of candidate ceilings
 
@@ -214,35 +353,45 @@ from measured observations (no candidate ceilings injected during scaling).
 
 | criterion | K=50000 | K=100000 (recommended) | K=200000 |
 |---|---|---|---|
-| normal workload usability | admits fixtures (≤277) and heavy-normal (1000s of obs) with big margin | same, plus ~20x headroom over heavy-normal (20k 2-col indexes / 8k indexed entities still admit) | same, larger margin |
-| 4-shape equality | refuses C-50k (50004, 0.26 s text) and everything above: an 8k-entity diagram refused — over-restrictive for dispersed-legitimate shapes | admits C-50k, B-100k exactly (100000), A-50k; refuses D-100k (100002) and A-200k | admits every measured rung (A-200k admits exactly at ceiling); refuses only T-25c proper (200004) |
-| peak heap/RSS (this machine) | ≤ ~113 MB RSS through ceiling | ≤ ~340 MB RSS / 175 MB heap.after through ceiling (100k rungs measured) | ≤ ~250 MB RSS through ceiling (200k A measured); nothing measured above |
-| wall time (this machine) | ≤ 80 ms text / 760 ms json through ceiling | ≤ 475 ms text / 3.7 s json through ceiling | ≤ 293 ms text / 2.9 s json at ceiling; beyond unmeasured |
-| stdout amplification | bounded by ceiling × per-shape rate | D-shape json at K ~48 MB worst case (probe-shape dependent) | D-shape json at K ~95 MB worst case |
-| source-limit / prior-ceiling headroom | K generable in every shape far below maxLine/maxLines/maxBytes/pre-scan ceilings | same (single-line K+1 ~800 KB < 4.19 MB maxLine; multi-line trivially) | same (single-line K+1 ~1.6 MB < 4.19 MB) |
+| normal workload usability | admits fixtures (≤277) with big margin; refuses the synthetic 8.3k-entity class (C-50k, 50004) — the conservative choice | same fixtures margin; admits the synthetic heavy-normal baseline (≈5000 obs) with ≈20x arithmetic margin (20k 2-col indexes / 8k indexed entities still admit); the margin is arithmetic against that synthetic baseline, not derived from user distributions | same, larger arithmetic margin |
+| 4-shape equality | refuses C-50k and everything above | admits C-50k, B-100k exactly (100000), A-50k; admits within-K supplementary shapes C-99996 (16666 entities), D-99999 (33333 legacy lines), and low-comma E1/C1/E2 100k classes (see §7.5); refuses D-100k (100002) and A-200k | admits every measured rung including A-200k (exactly at ceiling) and heavier near-boundary classes such as D-100002 (100002, arithmetic admission; measured under pilot budget, see §7.5); refuses only T-25c proper (200004) |
+| peak heap/RSS (this machine) | ≤ 118046720 B (≈112.6 MiB) RSS through ceiling | cross-run maxima, each from a different run (never one simultaneous run): peak RSS 563855360 B (E1-legacy1 text, normal run) / max observed heap 413300176 B (GC pre-GC `usedHeapSize`, instrumented E1 text run; NOT a bound for arbitrary inputs); heap.before/after are NOT peaks | ≤ 358006784 B peak RSS measured (D-100002-pilot text, pilot budget, arithmetic admission); nothing measured between 100002 and 200000 except A-200k at the ceiling |
+| wall time (this machine) | ≤ 80 ms text / ≤ 760 ms json child wall through ceiling (normal runs) | ≤ 475 ms text (D-100k) / ≈5389 ms json (E1-legacy1 normal run 5388 ms) child wall through ceiling; instrumented-run walls are never used as performance figures | ≤ 434 ms text / ≤ 3546 ms json child wall at D-100002 (pilot budget, arithmetic admission); A-200k text 293 ms / json 2947 ms; beyond unmeasured |
+| stdout amplification | bounded by ceiling × per-shape rate | max measured 86368657 B (E1-legacy1 json, separate run); D-shape json at ~K measured 47639606 B (≈45.4 MiB output) | D-shape json at K extrapolated ≈95 MB (extrapolation, not measured) |
+| source-limit / prior-ceiling headroom | K generable in every shape far below maxLine/maxLines/maxBytes/pre-scan ceilings | same (single-line K+1 ≈800000 B < 4194304 maxLine; multi-line trivially) | same (single-line K+1 ≈1600000 B < 4194304 maxLine) |
 | K/K+1 generability | exact-K and K+1 producible in all 4 shapes | same | same |
-| WU-8 CI probe cost estimate | cheapest (K file ~0.4–0.9 MB; K+1 refusal ~ms) | moderate (K file ~0.9 MB; K json probe B-shape ~17 MB / D-shape ~48 MB; refusal ~ms) | dearest (K file ~1.6 MB; K json probe up to ~95 MB D-shape) |
-| headroom vs measured data | ceiling below 4 of 13 ladder rungs (stress rungs refuse: intended) | ceiling at/above 11 of 13 rungs; only A-200k/D-100k refuse | ceiling == highest measured rung (zero measured headroom above) |
-| issue #27 residual risk | ceilings are operational proxies, not memory bounds; single-platform evidence; no memory-safety claim under ANY candidate | same | same |
+| WU-8 CI probe cost estimate | cheapest (K B-shape file ≈440000 B; K+1 refusal ~ms) | moderate (K B-shape file 880119 B; K json probe 17322063 B B-shape / 47639606 B D-shape; refusal ~26 ms child; 4-run parent totals 2.2–2.8 s across macOS/Linux Node 24/26, see §13) | dearest (K B-shape file ≈1600000 B; K json probe extrapolated, not measured; refusal ~ms) |
+| headroom vs measured data | ceiling below 4 of 13 ladder rungs and below all within-K supplementary shapes (C-99996, D-99999, E1, C1, E2); stress rungs refuse: intended | ceiling at/above 11 of 13 rungs; A-200k/D-100k refuse; every supplementary within-K shape admits (C-99996, D-99999, E1, C1, E2) | ceiling == highest measured rung; D-100002 (100002) also admits arithmetically; nothing measured between 100002 and 200000 except A-200k at the ceiling |
+| issue #27 residual risk | ceilings are operational proxies, not memory bounds; no memory-safety claim under ANY candidate; issue stays open | same; supplementary runs change nothing here | same |
 
 ## 9. Recommended candidate and rationale
 
 Recommended candidate: **`indexColumnCountUpperBound = 100000`**.
 
-- Admits every large-but-legitimate shape measured (8k dispersed entities, 20k
-  repeated indexes, 50k wide columns) with ≥20x headroom over heavy-normal
-  use, so it does not over-restrict normal use.
+- Admits every measured diverse synthetic shape (8k dispersed entities, 20k
+  repeated indexes, 50k wide columns, plus the within-K supplementary shapes
+  of §7.5) with ≈20x arithmetic headroom over the synthetic heavy-normal
+  baseline (≈5000 observations). The baseline and the margin are arithmetic
+  against that synthetic baseline, not derived from user distributions, and
+  no synthetic shape here is presented as representative of real user ER
+  diagrams — so it does not over-restrict the measured classes.
 - Refuses the T-25c single-line extreme class (200004 > 100000, with 2x
   margin) and the 100k+ legacy-flood class — the ceiling's stated purpose as a
   column-budget proxy against pathological inputs.
-- Cost through the ceiling is measured, not assumed, on this platform (≤0.5 s
-  text, ≤3.7 s worst-case json, ≤340 MB RSS), linear with no cliff; K/K+1
+- Cost through the ceiling is measured, not assumed (normal runs, macOS:
+  ≤0.5 s text child wall, ≈5389 ms json child wall on the low-comma legacy
+  shape, peak RSS 563855360 B; linear with no cliff over the measured range —
+  finite points cannot prove strict linearity beyond it). These measured
+  maxima bound the probed inputs, not arbitrary-input worst cases. K/K+1
   probes are cheaply generable under all earlier limits in every shape.
-- Rejected 50000: refuses the C-50k-class dispersed diagram (50004 obs,
-  0.26 s text) — over-restrictive for legitimate dispersed shapes.
-- Rejected 200000: admits the extreme single-line class the ceiling exists to
-  bound, with zero measured headroom above the ceiling (the highest rung sits
-  exactly at it); maximizing K is not the goal.
+- Rejected 50000: the conservative choice — it refuses the measured 8.3k-entity
+  dispersed class (C-50k, 50004 obs, 0.26 s text) and every supplementary
+  within-K shape; the evidence gives no affirmative need for that strictness.
+- Rejected 200000: no affirmative reason for the needed practicality — it
+  admits the extreme single-line class the ceiling exists to bound and the
+  heavier near-boundary D-100002 class, with nothing measured between 100002
+  and 200000 except A-200k sitting exactly at the ceiling; maximizing K is
+  not the goal.
 - T-25c implication: a T-25c-scale document (derived observation ~200004)
   would refuse under the recommended ceiling. The committed T-25c test is
   unaffected: it runs on the tables pipeline, which never compares the index
@@ -251,19 +400,22 @@ Recommended candidate: **`indexColumnCountUpperBound = 100000`**.
 ## 10. K/K+1 reproducible boundary inputs
 
 Shape B (many short canonical `IndexInfo` occurrences, repeated keys): the
-cheapest probe shape — trivial generator, ~0.9 MB input, uniform decode, no
+cheapest probe shape — trivial generator, 880119-byte input (≈0.84 MiB),
+uniform decode, no
 warning diagnostics beyond `D_BOM_MISSING` info; it exercises the
 repeated-key path (the single-giant-line path is already covered by T-25c and
 the A-200k rung).
 
-Document skeleton (both docs; UTF-8 without BOM, LF newlines, trailing
-newline):
+Document skeleton (both docs; UTF-8 without BOM, LF newlines; exactly two
+blank lines precede `[Entity]`; the file ends with a single trailing LF,
+which is the line terminator, not an extra blank line):
 
 ```text
 # A5:ER FORMAT:21
 <blank>
 [Manager]
 PageInfo="Main",3,"A4Landscape","$FFFFFF"
+<blank>
 <blank>
 [Entity]
 PName="many"
@@ -273,14 +425,18 @@ Position="Main",100,100
 ```
 
 - Standard line (both docs except the K+1 last line):
-  `IndexInfo="IX_B_<NNNNN>",0,"a<NNNNN>,b<NNNNN>",""` with NNNN zero-padded
-  to 5 digits, N = 1..20000. Raw value carries 4 commas → observes 5.
-- K doc (`k100000.a5er`): 20000 standard lines → 20000 × 5 = **100000**.
+  `IndexInfo="IX_B_<NNNNN>",0,"a<NNNNN>,b<NNNNN>",""` with NNNNN zero-padded
+  to 5 digits, N = 1..20000. Raw value carries 4 commas → observes 1 + 4 = 5.
+- K doc (`k100000.a5er`): 20000 standard lines → 20000 occurrences +
+  80000 commas = **100000**. Lines counted: 5 header elements + (1 blank +
+  1 `[Entity]` + 1 `PName` + 20000 keys + 1 `Position`) + trailing terminator
+  = 20009 newline-terminated lines.
   bytes 880119, lines 20009, maxLineLength 43,
   SHA-256 `e28b3db73b474bb4a72f541d59243a4e5fb7cae342724455f7c15a1dd885ca23`.
 - K+1 doc (`k100001.a5er`): 19999 standard lines plus a final 3-data-column
   line `IndexInfo="IX_B_20000",0,"a20000,b20000,c20000",""` (5 commas →
-  observes 6) → 99995 + 6 = **100001**. The docs differ by exactly one added
+  observes 1 + 5 = 6) → 19999 × 5 + 6 = **100001** (20000 occurrences +
+  80001 commas). The docs differ by exactly one added
   column. bytes 880126, lines 20009, maxLineLength 50,
   SHA-256 `e0f110153f08a8512ae0eaa5900c9960f4404900d1891caa2442b89ac943afe9`.
 
@@ -307,9 +463,10 @@ for (const [name, lines] of [['k100000.a5er', k], ['k100001.a5er', k1]]) {
 ```
 
 Verify: compare printed SHA-256 values against the two recorded above, then
-check the independent observation with
-`observed = 1 + total commas over IndexInfo= raw values` (must print 100000
-and 100001) before running the command.
+check the independent observation with `observed = Σ over the 20000 `IndexInfo=`
+occurrences in `[Entity]` sections of (1 + commas in the raw value)` (must
+print 100000 and 100001: 20000 + 80000 and 20000 + 80001) before running the
+command.
 
 ## 11. Earlier-limit feasibility proof
 
@@ -317,9 +474,9 @@ Both boundary docs against every earlier gate (margins wide; nothing tripped):
 
 | limit | ceiling | K doc | K+1 doc | margin |
 |---|---|---|---|---|
-| maxBytes | 67108864 | 880119 | 880126 | ~66.2 MB (98.7% headroom) |
+| maxBytes | 67108864 | 880119 | 880126 | ≈66228738 B (≈66.2 MB decimal; 98.7% headroom) |
 | maxLines | 2000000 | 20009 | 20009 | 1,979,991 lines (99.0%) |
-| maxLineLength (UTF-16 units) | 4194304 | 43 | 50 | ~4.19 M chars |
+| maxLineLength (UTF-16 units) | 4194304 | 43 | 50 | 4194254 units (99.99% headroom) |
 | entityFieldOccurrences | 500000 | 0 | 0 | full (no `Field=` keys) |
 | contentLineOccurrences | 1000000 | 20005 | 20005 | 979,995 (98.0%) |
 | composedColumnsUpperBound | 4194304 | 0 | 0 | full (no `CommonField`) |
@@ -328,10 +485,29 @@ Both boundary docs against every earlier gate (margins wide; nothing tripped):
 Prior-4 figures are identical for both docs. No read-limit refusal and no
 prior-counter refusal occur: the only gate that fires on K+1 is
 `indexColumnCountUpperBound`.
+Independently probed through the real stages outside the refused arm
+(`measure-probe`, same sources): K observes 100000 and admits; K+1 observes
+100001 and refuses with `{counter: indexColumnCountUpperBound,
+observed: 100001, ceiling: 100000}`; entityField 0/0, contentLine 20005/20005,
+composed 0/0, relation 0/0. The K+1 document passes `scanSource` and
+`measure(scan)` — the numbers above are measured, not assumed — and is
+refused at post-scan admission.
+
+The refusal `details` and the JSON envelope `details` are the SAME
+measurement, not two independent pieces of evidence: one `E_LIMIT_BUDGET`
+diagnostic object created by the pipeline, serialized once into the
+envelope. The independent pieces of evidence are the character scan (§6)
+and the measure-probe observation, which agree with it.
 
 ## 12. Boundary execution results
 
-Separate child processes, candidate budget of §3 (index ceiling 100000):
+Separate child processes, candidate budget of §3 (index ceiling 100000). All four
+executions below were re-validated by WU-7B on macOS Node 24.23.0/26.14.0 and
+local Linux aarch64 Docker Node 24.22.3/26.14.0 (`n1`/`n2` jobs) plus
+`--trace-gc` cross-checks (`t1` jobs): identical exits, phase-A codes,
+stdout/stderr byte counts (K text 1720996 B, K json 17322074 B — 11 B more
+than §12's 17322063 B for the 11-char-longer input path, see §4 — K+1 text
+256 B, K+1 json 489 B, stderr 94 B), and the same refusal details.
 
 - (a) K=100000 text: exit 0, `onPhaseACode` 0, admitted, no `E_LIMIT_BUDGET`
   (sole diagnostic is `D_BOM_MISSING` info), normal document envelope
@@ -354,54 +530,81 @@ Separate child processes, candidate budget of §3 (index ceiling 100000):
   `details.observed: 100001`, `details.ceiling: 100000`,
   `construct: "Source"`; same 94 B stderr line; counted==file, complete;
   wall parent 79.1 ms / child 25.3 ms; peakRSS 102367232 B.
-- The K+1 observation is proven three ways (the refused document never
-  reaches `measure()`, so a direct measured value is null by construction):
-  independent char scan 100001 == refusal `details.observed` 100001 ==
-  JSON envelope `details.observed` 100001.
+- The K+1 observation is established by two independent computations agreeing
+  with the single pipeline diagnostic: independent char scan 100001 ==
+  measure-probe observation 100001 == refusal `details.observed` 100001 (the
+  same diagnostic object the JSON envelope serializes; see §11 — the envelope
+  details are not a second independent measurement). A direct `measure()` on
+  the refused `IntegrationInput` is null by construction (no scan retained),
+  not a third computation.
 - Not-success checklist: none occurred — no read-limit or prior-counter
   refusal, no OOM, no timeout, no abnormal exit, no generation failure, no
   incomplete stdout, and K+1 was not admitted.
 
 ## 13. CI cost assessment
 
-Measured (local macOS arm64 M4, node v24.23.0 — **not** GitHub Actions
-evidence): generator 0.042 s wall for both docs plus recipes and SHA-256;
-inputs 880119 B + 880126 B; K text 241 ms child (311 ms parent, RSS 271 MB,
-out 1.72 MB); K json 1891 ms child (RSS 235 MB, out 17.3 MB); K+1 refusal
-~26 ms child (~80 ms parent, RSS ~97 MB, out 256 B / 489 B + 94 B stderr);
-heap.after max 116 MB (K text), NOT a peak; cleanup is file deletion
-(<20 MB total, instant).
+Measured K/K+1 4-run parent-wall totals (text+json, K admits + K+1 refuses):
+macOS arm64 Node 24.23.0 ~2.2 s; macOS arm64 Node 26.14.0 ~2.3 s; local Linux
+aarch64 Docker Node 24.22.3 ~2.8 s and Node 26.14.0 ~2.4 s (local containers,
+NOT GitHub-hosted runners). Per-execution figures (macOS Node 24.23.0;
+Linux figures are process-self `getrusage`, macOS figures external `time -l`):
+generator 0.042 s wall for both docs plus recipes and SHA-256; inputs
+880119 B + 880126 B; K text 241 ms child (311 ms parent, RSS 284508160 B,
+out 1720996 B); K json 1891 ms child (RSS 246530048 B, out 17322063 B); K+1
+refusal ~26 ms child (~80 ms parent, RSS 101548032 B text / 102367232 B json,
+out 256 B / 489 B + 94 B stderr); heap.after max 116361600 B (K text), NOT a
+peak; cleanup is file deletion (≈19043804 B of stdout output total, instant).
+(ulimits, container caps) were not captured in the WU-7B logs and are not
+claimed here.
 
-Relation to the suite: a text-only K/K+1 probe costs ~0.3 s; with K json
-~2.2 s — a small fraction of the ~60 s suite budget and negligible against
-the 15-minute job timeout. Probe cost scales with the chosen shape (B-shape
-used here precisely to stay cheap; a D-shape json probe at K would emit
-~48 MB).
+Existing GitHub Actions record (downloaded `ci.log`, timestamps verified): Test
+step 57–87 s on Ubuntu (57 s node 26, 86 s node 24) and 91–103 s on Windows
+(91 s node 24, 103 s node 26); whole jobs 79–142 s per the GH record (the
+downloaded log's first-to-last timestamps span 76–139 s); job timeout 15 minutes
+(900 s, `timeout-minutes: 15` in `.github/workflows/ci.yml`). Relation to the
+suite: a text-only K/K+1 probe costs ~0.3 s; with K json ~2.2–2.8 s across
+the four measured platform configurations — a small fraction of the ~60 s
+suite budget and negligible against the 15-minute job timeout. Probe cost
+scales with the chosen shape (B-shape used here precisely to stay cheap; a
+D-shape json probe at K measured 47639606 B output). Full-matrix
+pre-calibration is not required: the WU-8 full-matrix CI is the final
+feasibility gate.
 
-Unmeasured (labeled, not claimed): Ubuntu/Windows runners, Node 26 (local
-node is v24.23, so major 24 is covered on macOS only), GitHub-hosted
-CPU/memory behaviour, cold-cache install plus build inside CI. No workflow
-was added or changed in this work. Out-of-band method to obtain these
-figures: execute the same `/tmp` scripts (generators, child, sequential
-driver with the candidate budget) on matching hosts — e.g. `node:24` /
-`node:26` containers on Linux plus a Windows Node host — and record
-before/after, or read the numbers off a WU-8 draft run if that unit adds a
-probe.
+Unmeasured (labeled, not claimed): Windows calibration, GitHub-hosted
+calibration, x86_64, and anything not listed as measured. Now measured
+(since the original ladder): macOS Node 26 and local Linux aarch64 Docker
+(Node 24/26) — see §7.5. No workflow was added or changed in this work.
+Out-of-band method to obtain the remaining figures: execute the same `/tmp`
+scripts (generators, child, sequential driver with the candidate budget) on
+matching hosts — e.g. `node:24` / `node:26` containers on Linux plus a
+Windows Node host — and record before/after, or read the numbers off a WU-8
+draft run if that unit adds a probe.
 
 ## 14. Residual risks and limitations
 
-- Single platform: every figure in §§7–13 was measured on one macOS arm64
-  host (§2). Nothing about Ubuntu, Windows, Node 26, or CI runners is
-  measured; §13 labels each unmeasured item.
+- Measured platforms: macOS arm64 (Node 24.23.0 and 26.14.0) and local Linux
+aarch64 Docker (Node 24.22.3 and 26.14.0) — see §§7.5, 12–13. Not measured:
+Windows, GitHub-hosted runners, x86_64, and anything not listed as
+measured.
 - The ceilings are operational proxies, not memory bounds (see
   `src/budget/admission.ts`): a proxy cannot bound memory, and the runtime's
   own limits are environment-specific. No memory-safety claim follows from
   this report under any candidate.
 - Output amplification: json output at the ceiling reaches tens of megabytes
-  in the worst shape (D-shape json at K ~48 MB measured pace); probes and
-  consumers should prefer text or small shapes where output size matters.
-- Heap-peak approximation: no mid-run heap peak was captured (synchronous
-  pipeline; see §4). Peaks are external RSS observations only.
+in the worst shape (D-shape json at ~K measured 47639606 B, ≈45.4 MiB;
+E1-legacy1 json at K measured 86368657 B); probes and consumers should
+prefer text or small shapes where output size matters.
+- Heap-peak wording, reconciled with §7.5: no strict instantaneous mid-run heap
+maximum was captured (synchronous pipeline; discrete GC events and samples
+only — see §4). What exists instead: max observed heap 413300176 B (GC
+pre-GC `usedHeapSize`, E1 text), per-chunk sample maxima (e.g.
+405954800 B @stdout-write-169, same run), phase-A-end heaps (e.g.
+171914440 B), and exit heaps. Peak RSS (external `ru_maxrss`, max
+563855360 B) is a different quantity from heap before/after, from
+`maxTotal`, and from external/ArrayBuffer allocations (max `maxExternal`
+5524140 B and max `arrayBuffers` 1454963 B observed). Observed maxima are
+observed). Observed maxima are reported maxima, never bounds for arbitrary
+inputs.
 - Issue #27 stays open with this report as input, not as closure: a ceiling
   refuses pathological documents earlier; it does not prove safety.
 
@@ -454,11 +657,91 @@ console.log(JSON.stringify({ exit, admitted: isLoadedInput(captured),
    `wu7a-runner-parent*.mjs`) lived in `/tmp` and are not committed; the
    method (§4), recipes (§10), and budget (§3) above are sufficient to
    reproduce every figure.
+### 15.1 Scaling-ladder reproduction (practical sufficiency; no new framework)
+
+The 13-rung ladder plus 3 supplementary within-K fixtures regenerate
+byte-identically from these rules (the WU-7B `gen.py` implements exactly
+them; the WU-7A `wu7a-gen2-scale.mjs` the 13 ladder rungs):
+
+- Document envelope: `# A5:ER FORMAT:21`, blank, `[Manager]`,
+  `PageInfo="Main",3,"A4Landscape","$FFFFFF"`, blank (header block), then
+  entity blocks, then a single trailing LF (the terminator, not an extra
+  blank line). Each entity block is exactly: one blank line, `[Entity]`,
+  `PName="<name>"`, the keys, `Position="Main",100,100`. Lines counted =
+  newline-terminated lines (trailing LF popped, no phantom line).
+- Shape A (1 record/doc): `A-<N>-<pad>-<label>` with N data columns
+  zero-padded to `pad` digits (`c000001` style), except 5 positions
+  `(k+1)*N//6-1` (k = 0..4) replaced by `LONG_` + 189 `x` + `_` +
+  3-digit index. Rungs: (197,3), (9997,4), (49997,5), (199997,6),
+  (99997,5, supplementary). Index line:
+  `IndexInfo="IX_WIDE_<label>",0,"<cols>",""`.
+- Shape B (M records/doc): `B-<M>`, M lines
+  `IndexInfo="IX_B_<5-digit>",0,"a<5-digit>,b<5-digit>",""` in one
+  `PName="many"` entity. Rungs: 200, 2000, 20000 (= the K doc, same SHA).
+- Shape C (E records/doc): `C-<E>`, E entities `ent_<5-digit>` each with one
+  `IndexInfo="IX_C_<t>",0,"p<t>,q<t>,r<t>",""`. Rungs: 50, 834, 8334,
+  16666 (supplementary).
+- Shape D (L records/doc): `D-<L>`, L lines `Index=<name>=<flag>,<c1>,<c2>`
+  with 5-digit names plus exactly 4 `IndexOption=OPT_<2-digit>` lines in one
+  `PName="legacy"` entity. Rungs: 200, 3334, 33334; plus D-33333
+  (supplementary, obs 99999).
+- Budgets: pilot rungs use the pilot budget (§7.1/§7.2 header; index ceiling
+  1000000, everything admits); candidate-budget runs use §3 (index ceiling
+  100000). Independent counter: for each line, if its section is `Entity`
+  and its key is `IndexInfo`/`Index`, occurrences += 1 and commas += count of
+  `,` in the raw value; observed = occurrences + commas (assert equal).
+  `contentLineOccurrences` counts section headers plus non-blank non-comment
+  lines; `entityFieldOccurrences` counts `Field=` keys in Entity sections
+  (0 everywhere here).
+- Runner composition: one isolated child process per (input, format, budget)
+  through the real `runIndexesCommand` with an injected
+  `createPipeline(withResourceBudget(...))` budget, stdout/stderr to real
+  files (byte-counted, never concatenated), `time`-based external peak RSS
+  on macOS (`/usr/bin/time -l`) vs process-self `getrusage` on Linux;
+  WU-7B child additionally samples `used_heap_size` and runs GCProfiler in
+  `instr` mode. Archive the inputs by SHA-256; the ladder table below is the
+  acceptance list (WU-7B regeneration values):
+
+| file | bytes | lines | maxLine | obs | occ | commas | SHA-256 |
+|---|---|---|---|---|---|---|---|
+| A-197-3-200.a5er | 2105 | 10 | 1985 | 200 | 1 | 199 | `801c72032297cf991b28490dc0616ccd48eef765af2cb833d1223ed349923f42` |
+| A-9997-4-10k.a5er | 61097 | 10 | 60977 | 10000 | 1 | 9999 | `83832f4154af9c48d6615c417b2656f3965b9423869e996918b00252f71541ad` |
+| A-49997-5-50k.a5er | 351089 | 10 | 350969 | 50000 | 1 | 49999 | `843846d832d3a2f5174442240d466b8512970e137ffcb61b539054aa0704b892` |
+| A-199997-6-200k.a5er | 1601082 | 10 | 1600962 | 200000 | 1 | 199999 | `64e67213564538b7db0e33875dbd1708fdeb11f9830ebac8b8c312795465de7e` |
+| B-200.a5er | 8919 | 209 | 43 | 1000 | 200 | 800 | `e9d030e5034cf97853a6948d5c80cb3ef942d335a32da4a141abb9620826684e` |
+| B-2000.a5er | 88119 | 2009 | 43 | 10000 | 2000 | 8000 | `2f0df29d7118ca10d5907c1964f3edd07e8dc0eeea4ba65a43de2999074d6994` |
+| B-20000.a5er | 880119 | 20009 | 43 | 100000 | 20000 | 80000 | `e28b3db73b474bb4a72f541d59243a4e5fb7cae342724455f7c15a1dd885ca23` |
+| C-50.a5er | 5222 | 255 | 50 | 300 | 50 | 250 | `dba34adf909c002e521b834d56d7213f7d5a440dd5ca6c26a790aa487531e9aa` |
+| C-834.a5er | 85974 | 4175 | 50 | 5004 | 834 | 4170 | `f70d8da236d6f7c8a801c8d012bc0fa2bf90a5259e94d282487d1cd90ac680e9` |
+| C-8334.a5er | 858474 | 41675 | 50 | 50004 | 8334 | 41670 | `b8a1f55c86435771f23458bf7a2ab39f0d08096c9f226fec8eb5a182d0f022ac` |
+| D-200.a5er | 7197 | 213 | 41 | 600 | 200 | 400 | `d55e153bdbf4d29d4d51e765ef4575879bd60cfdcb2c0b57802ab3de2591be02` |
+| D-3334.a5er | 116887 | 3347 | 41 | 10002 | 3334 | 6668 | `aeefd5d64bae07d654de0d0298c56420de71b12be0045a649e8ae8fdf44ee802` |
+| D-33334.a5er | 1166887 | 33347 | 41 | 100002 | 33334 | 66668 | `0f96b969d267b4016bd8b133db4bea1f97627b0f497f7193aa5938b0163f7e63` |
+| A-99997-5-100k.a5er | 701090 | 10 | 700970 | 100000 | 1 | 99999 | `f99db80a381e17158d0b0e6b3aeff22a225f51164a06c8e321a8d045c6883d8f` |
+| C-16666.a5er | 1716670 | 83335 | 50 | 99996 | 16666 | 83330 | `a1e8ba8ac60b984b987e072393d2fd51f364d99e2ca19363cb1483982f9215d6` |
+| D-33333.a5er | 1166852 | 33346 | 41 | 99999 | 33333 | 66666 | `67ae6258184e28876ec834459dbd2bdf47727a7ee0051112c93d6f1b71afeba1` |
+
+Supplementary shapes (key parameters only; same envelope/counter/runner
+rules): E1 low-comma legacy-heavy (100000 × `Index=<6-digit name>`, 0
+commas, 1 entity); C1 dispersed single-column (25000 entities × 1
+3-comma canonical line); E2 canonical low-comma (100000 × bare
+`IndexInfo="<name>"`, 0 commas, 1 entity). Byte/line/maxLine figures in
+§7.5.
+
+Unit 1 pilots (preliminary; out of strict scope — 4 tiny shapes, brief rules
+only): A — 1 entity, 1 canonical line, 200 data columns with 5 × ~200-char
+LONG names (obs 203); B — 1 entity, 200 × 2-data-column canonical lines
+(obs 1000); C — 50 entities × 1 × 3-data-column canonical line (obs 300); D —
+1 entity, 200 legacy 2-data-column lines + 4 `IndexOption` lines (obs 600).
+UTF-8 no BOM, LF, same envelope and counter rules as above.
 
 ## 16. Pending independent review and approval
 
 - This report records no approval: no decision, no approver, no date, no
   approval URL. The candidate value is a proposal awaiting evaluation.
+- This revision incorporates the WU-7B conditional-review corrections E1–E7
+  using already-acquired evidence only; no new measurements, no candidate
+  change, no product-code change, and still no approval of any kind.
 - Required next step: independent evaluation of this report by a reviewer who
   is not the WU-8 author (WU-7B), covering the recipe, the K/K+1
   observations, the earlier-limit proof, the boundary behaviour, and the CI
