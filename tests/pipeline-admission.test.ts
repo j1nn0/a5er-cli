@@ -79,7 +79,7 @@ import { tablesDiagnosticLines } from '../src/text/index.js';
 import type { IntegrationInput, RejectedInput } from '../src/validate/index.js';
 import { integrate } from '../src/validate/index.js';
 import { stage } from './helpers/stage.js';
-import { INDEX_EXAMPLES } from './helpers/indexes-examples.js';
+import { INDEX_EXAMPLES, INDEX_EXCLUSION_EXAMPLES } from './helpers/indexes-examples.js';
 /**
  * `scanSource` is **wrapped, not replaced**: the wrapper delegates to the real scan, and its call
  * count is the runtime proof that a pre-scan refusal never reaches the scan. Every other export of
@@ -1066,11 +1066,11 @@ describe('pipeline admission — the indexes gate (T-39a2)', () => {
 
   /** One admission through the command seam, asserted in both formats. */
   async function expectIndexesAdmittedBothFormats(
-    lines: readonly string[],
+    text: string,
     ceiling: number,
     label: string,
   ): Promise<void> {
-    await inTempFile('index-admitted.a5er', indexesDocument(lines), async (path) => {
+    await inTempFile('index-admitted.a5er', text, async (path) => {
       for (const format of ['json', 'text'] as const) {
         const stdout = capture();
         const stderr = capture();
@@ -1097,7 +1097,30 @@ describe('pipeline admission — the indexes gate (T-39a2)', () => {
 
   it('admits every case at ceiling observed through runIndexesCommand in both formats', async () => {
     for (const { label, lines, expected } of INDEX_EXAMPLES) {
-      await expectIndexesAdmittedBothFormats(lines, Math.max(expected, 1), label);
+      await expectIndexesAdmittedBothFormats(indexesDocument(lines), Math.max(expected, 1), label);
+    }
+  });
+
+  it('admits exclusion-only cases at ceiling 1 through the real pipeline', () => {
+    for (const { label, text, sectionKind, key, expected } of INDEX_EXCLUSION_EXAMPLES) {
+      expect(expected, label).toBe(0);
+      // The key genuinely parses in its own section: never a renamed normal Entity key.
+      const scan = scanSource({ text, format: 21 });
+      const section = scan.sections.find((candidate) => candidate.kind === sectionKind);
+      expect(section, label).toBeDefined();
+      expect(
+        section?.entries.some((entry) => entry.kind === 'key' && entry.key === key),
+        label,
+      ).toBe(true);
+      withTempFile('index-excluded.a5er', Buffer.from(text, 'utf8'), (path) => {
+        expectIndexAdmitted(path, 1, label);
+      });
+    }
+  });
+
+  it('admits exclusion-only cases through runIndexesCommand in both formats', async () => {
+    for (const { label, text } of INDEX_EXCLUSION_EXAMPLES) {
+      await expectIndexesAdmittedBothFormats(text, 1, label);
     }
   });
 });

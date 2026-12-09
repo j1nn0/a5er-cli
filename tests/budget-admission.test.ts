@@ -260,6 +260,16 @@ describe('admission — the defaults this build applies', () => {
       expect(DEFAULT_RESOURCE_BUDGETS[profile].profile).toBe(profile);
     }
   });
+  it('is typed as exactly the two shipped profiles', () => {
+    // Compile-time proof, checked by the build and typecheck gates: this resolves
+    // only when the exported defaults type carries exactly envelope and tables, so
+    // a third key on the object literal fails before any test runs.
+    type Defaults = typeof DEFAULT_RESOURCE_BUDGETS;
+    type Equal<X, Y> =
+      (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false;
+    const exact: Equal<keyof Defaults, 'envelope' | 'tables'> = true;
+    expect(exact).toBe(true);
+  });
 
   it('is frozen at runtime, the table and each profile object alike', () => {
     // `as const` is a compile-time claim. The runtime claim is a freeze, so a process that has
@@ -488,6 +498,51 @@ describe('admission — the indexes profile (dark)', () => {
     expect(() => createPipeline(forged)).toThrow(
       'admission: the indexes budget carries members this build does not apply',
     );
+  });
+  it('rejects own keys a joined-string comparison cannot see', () => {
+    const expectedMessage =
+      'admission: the indexes budget carries members this build does not apply';
+
+    // A non-enumerable extra: invisible to Object.keys, present in the own keys.
+    const nonEnumerable = { ...INDEXES_BUDGET };
+    Object.defineProperty(nonEnumerable, 'hidden', { value: 1, enumerable: false });
+    expect(() => withResourceBudget(nonEnumerable as unknown as ResourceBudget)).toThrow(
+      expectedMessage,
+    );
+    expect(() => createPipeline(nonEnumerable as unknown as ResourceBudget)).toThrow(
+      ResourceAdmissionError,
+    );
+
+    // A symbol extra: invisible to Object.keys, present in the own keys.
+    const symbolic = { ...INDEXES_BUDGET, [Symbol('extra')]: 1 } as unknown as ResourceBudget;
+    expect(() => withResourceBudget(symbolic)).toThrow(expectedMessage);
+
+    // A comma-joined decoy key plus non-enumerable required keys: the joined text
+    // matches the six-member expectation while seven own properties exist.
+    const decoy: Record<string | symbol, unknown> = {};
+    Object.defineProperty(
+      decoy,
+      [
+        'composedColumnsUpperBound',
+        'contentLineOccurrences',
+        'entityFieldOccurrences',
+        'indexColumnCountUpperBound',
+        'profile',
+        'relationColumnCountUpperBound',
+      ].join(','),
+      { value: 1, enumerable: true },
+    );
+    for (const member of [
+      'profile',
+      'composedColumnsUpperBound',
+      'relationColumnCountUpperBound',
+      'entityFieldOccurrences',
+      'contentLineOccurrences',
+      'indexColumnCountUpperBound',
+    ] as const) {
+      Object.defineProperty(decoy, member, { value: INDEXES_BUDGET[member], enumerable: false });
+    }
+    expect(() => withResourceBudget(decoy as unknown as ResourceBudget)).toThrow(expectedMessage);
   });
 
   it('rejects an indexes ceiling that is not a positive safe integer', () => {

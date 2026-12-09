@@ -7,9 +7,11 @@
  * `createPipeline` and the `runIndexesCommand` seam. The lines are the section
  * 10.2 examples; each `expected` value is hand arithmetic on the raw value text
  * — `1` plus the literal `0x2C` commas, quotes and escapes included — never a
- * copy of an implementation's output.
+ * copy of an implementation's output. `INDEX_EXCLUSION_EXAMPLES` carries the
+ * exclusion-only cases — keys that parse in a non-entity section or with
+ * inexact text — as whole standalone documents, since the observation depends
+ * on the section, not only on the lines.
  */
-
 export interface IndexExample {
   readonly label: string;
   readonly lines: readonly string[];
@@ -163,5 +165,72 @@ export const INDEX_EXAMPLES: readonly IndexExample[] = [
     ],
     expected: 12,
     decoded: 4,
+  },
+];
+/** A key that parses outside the entity scope, as a whole standalone document. */
+export interface IndexExclusionExample {
+  readonly label: string;
+  readonly text: string;
+  /** The section kind the key genuinely belongs to. */
+  readonly sectionKind: 'View' | 'Subtype' | 'Entity';
+  /** The key text exactly as written in that section. */
+  readonly key: string;
+  /** Hand-counted observation: always 0 outside exact entity keys. */
+  readonly expected: 0;
+}
+
+/** Exclusion-only cases: the key parses, but the section or the text excludes it. */
+export const INDEX_EXCLUSION_EXAMPLES: readonly IndexExclusionExample[] = [
+  {
+    label: 'IndexInfo in View is not an entity occurrence',
+    text: [
+      '# A5:ER FORMAT:21',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+      '[Entity]',
+      'PName="t"',
+      'Position="Main",0,0',
+      '[View]',
+      'PName="v"',
+      'IndexInfo="ix",1,"a,b",""',
+      '',
+    ].join('\n'),
+    sectionKind: 'View',
+    key: 'IndexInfo',
+    expected: 0,
+  },
+  {
+    label: 'Index in Subtype is not an entity occurrence',
+    text: [
+      '# A5:ER FORMAT:21',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+      '[Entity]',
+      'PName="t"',
+      'Position="Main",0,0',
+      '[Subtype]',
+      'PName="s"',
+      'Index=lx=0,c1',
+      '',
+    ].join('\n'),
+    sectionKind: 'Subtype',
+    key: 'Index',
+    expected: 0,
+  },
+  {
+    label: 'non-exact key text in Entity is not an occurrence',
+    text: [
+      '# A5:ER FORMAT:21',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+      '[Entity]',
+      'PName="t"',
+      ' IndexInfo="ix",1,"a",""',
+      'Position="Main",0,0',
+      '',
+    ].join('\n'),
+    sectionKind: 'Entity',
+    key: ' IndexInfo',
+    expected: 0,
   },
 ];

@@ -14,6 +14,7 @@ import { withResourceBudget } from './budget/index.js';
 import type { ResourceBudget } from './budget/index.js';
 import { parseApprovalRecord } from './approval-record.js';
 import type { IndexesApprovalRecord } from './approval-record.js';
+import { hasExactOwnKeys } from './strict-keys.js';
 
 /** A command table as far as this guard reads it: an optional `indexes` budget. */
 export interface IndexesGuardTable {
@@ -48,7 +49,13 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** Whether `candidate` carries exactly the canonical profile plus five ceilings. */
+/**
+ * Whether `candidate` carries exactly the canonical profile plus five ceilings.
+ *
+ * Full value equality over the strict own-key set: no missing, no extra, no
+ * comma-joined decoy. The table budget already passed `withResourceBudget`, so
+ * this is the deep-equal half of the comparison, not a second validation.
+ */
 function budgetsEqual(candidate: ResourceBudget, canonical: ResourceBudget): boolean {
   if (candidate.profile !== canonical.profile) return false;
   if (candidate.profile !== 'indexes' || canonical.profile !== 'indexes') return false;
@@ -58,8 +65,14 @@ function budgetsEqual(candidate: ResourceBudget, canonical: ResourceBudget): boo
     candidate.entityFieldOccurrences === canonical.entityFieldOccurrences &&
     candidate.contentLineOccurrences === canonical.contentLineOccurrences &&
     candidate.indexColumnCountUpperBound === canonical.indexColumnCountUpperBound &&
-    Object.keys(candidate).sort().join(',') ===
-      'composedColumnsUpperBound,contentLineOccurrences,entityFieldOccurrences,indexColumnCountUpperBound,profile,relationColumnCountUpperBound'
+    hasExactOwnKeys(candidate, [
+      'composedColumnsUpperBound',
+      'contentLineOccurrences',
+      'entityFieldOccurrences',
+      'indexColumnCountUpperBound',
+      'profile',
+      'relationColumnCountUpperBound',
+    ])
   );
 }
 
@@ -102,8 +115,10 @@ export function indexesEnableViolations(input: IndexesEnableInput): readonly str
   if (record !== null) {
     let digestMatches = false;
     try {
+      // Case is normalized at comparison time only: the record content is never rewritten.
       digestMatches =
-        sha256Hex(input.readReportBytes(record.calibration.report)) === record.calibration.sha256;
+        sha256Hex(input.readReportBytes(record.calibration.report)) ===
+        record.calibration.sha256.toLowerCase();
     } catch {
       digestMatches = false;
     }

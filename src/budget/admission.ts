@@ -44,6 +44,7 @@
  */
 
 import type { SourceShape } from '../syntax/shape.js';
+import { hasExactOwnKeys } from '../strict-keys.js';
 import type { ResourceMeasure } from './measure.js';
 
 /** The three compositions that read a document, each with its own ceilings. */
@@ -165,7 +166,9 @@ export type ResourceBudget = EnvelopeResourceBudget | TablesResourceBudget | Ind
  * — so the ceilings a running process compares against are the ones this file states, whatever a
  * caller does with the export.
  */
-export const DEFAULT_RESOURCE_BUDGETS = Object.freeze({
+export const DEFAULT_RESOURCE_BUDGETS = Object.freeze<
+  Readonly<{ envelope: EnvelopeResourceBudget; tables: TablesResourceBudget }>
+>({
   envelope: Object.freeze<EnvelopeResourceBudget>({
     profile: 'envelope',
     relationValueLengthSquares: 134_217_728,
@@ -180,7 +183,7 @@ export const DEFAULT_RESOURCE_BUDGETS = Object.freeze({
     entityFieldOccurrences: 500_000,
     contentLineOccurrences: 1_000_000,
   }),
-}) satisfies Readonly<{ envelope: EnvelopeResourceBudget; tables: TablesResourceBudget }>;
+});
 
 /**
  * The admission module's own contract violation: a ceiling it was handed, or an observation it was
@@ -299,12 +302,19 @@ export function withResourceBudget(budget: ResourceBudget): ResourceBudget {
   // Explicit, and not the fall-through of the branches above: at runtime this is the third value
   // the discriminant is allowed to take, not whatever is left over. Unlike envelope and tables,
   // which ignore undeclared members, indexes requires exactly the six declared own keys: a
-  // missing or extra member is a construction-time fault, never a silent drop.
+  // missing or extra member is a construction-time fault, never a silent drop. The check
+  // covers the full own-key list — non-enumerables and symbols included — so a
+  // comma-joined decoy key cannot stand in for the declared members.
   if (budget.profile === 'indexes') {
-    const ownKeys = Object.keys(budget).sort().join(',');
     if (
-      ownKeys !==
-      'composedColumnsUpperBound,contentLineOccurrences,entityFieldOccurrences,indexColumnCountUpperBound,profile,relationColumnCountUpperBound'
+      !hasExactOwnKeys(budget, [
+        'composedColumnsUpperBound',
+        'contentLineOccurrences',
+        'entityFieldOccurrences',
+        'indexColumnCountUpperBound',
+        'profile',
+        'relationColumnCountUpperBound',
+      ])
     ) {
       throw new ResourceAdmissionError(
         'the indexes budget carries members this build does not apply',

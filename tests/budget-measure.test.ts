@@ -43,7 +43,7 @@ import type { SourceShape } from '../src/syntax/index.js';
 import { scanSource } from '../src/syntax/scanner.js';
 import type { SyntaxAccounting, SyntaxScan } from '../src/syntax/scanner.js';
 import { FIXTURES } from './helpers/fixture-registry.js';
-import { INDEX_EXAMPLES } from './helpers/indexes-examples.js';
+import { INDEX_EXAMPLES, INDEX_EXCLUSION_EXAMPLES } from './helpers/indexes-examples.js';
 import { stage } from './helpers/stage.js';
 
 const BUDGET_DIR = fileURLToPath(new URL('../src/budget/', import.meta.url));
@@ -990,6 +990,44 @@ describe('measure — the index-column count', () => {
       measure(scan).counters.indexColumnCountUpperBound,
     );
   });
+  it('links each of the four decoded records to its raw occurrence and span', () => {
+    const scan = scanOf(
+      indexRows([
+        'IndexInfo="ix1",1,"a",""',
+        'IndexInfo="ix2",0,"b",""',
+        'Index=lx1=0,c1',
+        'Index=lx2=0,c1',
+      ]),
+    );
+    const entity = scan.sections.find((section) => section.kind === 'Entity');
+    if (entity === undefined) throw new Error('the document has no entity section');
+    const occurrences = [];
+    for (const entry of entity.entries) {
+      if (entry.kind === 'key' && (entry.key === 'IndexInfo' || entry.key === 'Index')) {
+        occurrences.push(entry);
+      }
+    }
+    expect(occurrences).toHaveLength(4);
+
+    const classified = classify(scan).sections.find((section) => section.kind === 'Entity');
+    if (classified === undefined) throw new Error('the classification has no entity section');
+    const records = [...classified.decoded.indexes.canonical, ...classified.decoded.indexes.legacy];
+    // Hand-counted observations from the four raw values above, in file order.
+    const expected = [4, 4, 2, 2];
+    expect(records).toHaveLength(4);
+    for (const [index, record] of records.entries()) {
+      const occurrence = occurrences[index];
+      if (occurrence === undefined) throw new Error(`occurrence ${String(index)} is missing`);
+      expect(record.raw, `record ${String(index)} raw`).toBe(occurrence.value);
+      expect(record.span, `record ${String(index)} span`).toEqual(occurrence.span);
+      expect(record.columns.length, `record ${String(index)} columns`).toBeLessThanOrEqual(
+        expected[index] ?? 0,
+      );
+    }
+    // The totals still hold: 4 + 4 + 2 + 2 observations, 1 + 1 + 1 + 1 decoded columns.
+    expect(measure(scan).counters.indexColumnCountUpperBound).toBe(12);
+    expect(decodedIndexColumns(scan)).toBe(4);
+  });
 
   it('counts a duplicate key once per occurrence', () => {
     const scan = scanOf(indexRows(['IndexInfo="ix",1,"a",""', 'IndexInfo="ix",1,"b,c",""']));
@@ -1025,6 +1063,19 @@ describe('measure — the index-column count', () => {
     expect(indexColumnsOfScan(scan)).toBe(0);
     // The same-named keys are still occurrences elsewhere, which is why the counter is section-scoped.
     expect(result.counters.totalKeys).toBeGreaterThan(0);
+  });
+  it('excludes non-entity and inexact keys while each key stays in its own section', () => {
+    for (const { label, text, sectionKind, key, expected } of INDEX_EXCLUSION_EXAMPLES) {
+      const scan = scanOf(text);
+      const section = scan.sections.find((candidate) => candidate.kind === sectionKind);
+      expect(section, label).toBeDefined();
+      expect(
+        section?.entries.some((entry) => entry.kind === 'key' && entry.key === key),
+        label,
+      ).toBe(true);
+      expect(measure(scan).counters.indexColumnCountUpperBound, label).toBe(expected);
+      expect(indexColumnsOfScan(scan), label).toBe(expected);
+    }
   });
 
   it('matches a key by its exact text, never by a trimmed or folded form', () => {

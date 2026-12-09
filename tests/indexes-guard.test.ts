@@ -26,6 +26,13 @@ function digestOf(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+/** The same hex digest with each letter's case flipped. */
+function flipHexCase(digest: string): string {
+  return [...digest]
+    .map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()))
+    .join('');
+}
+
 /** A valid record whose digest matches `REPORT_BYTES`. */
 function validRecord(): Record<string, unknown> {
   return {
@@ -271,8 +278,129 @@ describe('indexes enable guard — defects fail closed', () => {
       record: validRecord(),
       readReportBytes: readMatching,
     });
-    expect(violations).not.toEqual([]);
-    expect(violations.join(' ')).not.toMatch(/\d{3,}/);
+    expect(violations).toEqual(['indexes table budget is not a valid indexes budget']);
+  });
+
+  it('rejects a table-side profile mismatch even with a valid record and identical budget', () => {
+    // Every other check passes here: the record is valid, the digest matches, the table
+    // budget passes withResourceBudget, and defaults.indexes is the identical object.
+    // Only the canonical comparison fails — on the profile itself — so this rejection
+    // cannot pass on record-invalidity or identity mismatch alone.
+    const tablesBudget = withResourceBudget({
+      profile: 'tables',
+      composedColumnsUpperBound: 100,
+      relationColumnCountUpperBound: 200,
+      entityFieldOccurrences: 300,
+      contentLineOccurrences: 400,
+    });
+    expect(
+      indexesEnableViolations({
+        table: { indexes: { budget: tablesBudget } },
+        defaults: { indexes: tablesBudget },
+        record: validRecord(),
+        readReportBytes: readMatching,
+      }),
+    ).toEqual(['indexes table budget does not match the approved ceilings']);
+  });
+  it('matches the same digest in any hex case but no other digest', () => {
+    const budget = matchingBudget();
+    const digest = digestOf(REPORT_BYTES);
+    const withDigest = (sha256: string): Record<string, unknown> => ({
+      ...validRecord(),
+      calibration: { report: 'docs/calibration/report.md', sha256 },
+    });
+    for (const sha256 of [digest, digest.toUpperCase(), flipHexCase(digest)]) {
+      expect(
+        indexesEnableViolations({
+          table: { indexes: { budget } },
+          defaults: { indexes: budget },
+          record: withDigest(sha256),
+          readReportBytes: readMatching,
+        }),
+        sha256,
+      ).toEqual([]);
+    }
+    const other = digestOf(new TextEncoder().encode('different bytes'));
+    for (const sha256 of [other, other.toUpperCase()]) {
+      expect(
+        indexesEnableViolations({
+          table: { indexes: { budget } },
+          defaults: { indexes: budget },
+          record: withDigest(sha256),
+          readReportBytes: readMatching,
+        }),
+        sha256,
+      ).toContain('indexes calibration report is unreadable or does not match the record digest');
+    }
+    for (const sha256 of ['0'.repeat(63), '0'.repeat(65), 'G'.repeat(64), `${'0'.repeat(64)}\n`]) {
+      expect(
+        indexesEnableViolations({
+          table: { indexes: { budget } },
+          defaults: { indexes: budget },
+          record: withDigest(sha256),
+          readReportBytes: readMatching,
+        }),
+        sha256,
+      ).toContain('indexes approval record is malformed');
+    }
+  });
+
+  it('rejects a whitespace-only approval even with a correct digest and budget', () => {
+    const budget = matchingBudget();
+    for (const blank of ['   ', '\t', '\n']) {
+      const approval = {
+        decision: 'approved',
+        approver: blank,
+        date: '2026-01-01',
+        url: 'https://example.invalid/review/1',
+      };
+      expect(
+        indexesEnableViolations({
+          table: { indexes: { budget } },
+          defaults: { indexes: budget },
+          record: { ...validRecord(), approval },
+          readReportBytes: readMatching,
+        }),
+        JSON.stringify(blank),
+      ).toContain('indexes approval record is malformed');
+    }
+  });
+  it('rejects hidden own keys on the registered budget and record', () => {
+    const budget = matchingBudget();
+
+    // Non-enumerable extra on the table budget: withResourceBudget fails closed.
+    const hiddenBudget = { ...budget };
+    Object.defineProperty(hiddenBudget, 'hidden', { value: 1, enumerable: false });
+    expect(
+      indexesEnableViolations({
+        table: { indexes: { budget: hiddenBudget } },
+        defaults: { indexes: hiddenBudget },
+        record: validRecord(),
+        readReportBytes: readMatching,
+      }),
+    ).toContain('indexes table budget is not a valid indexes budget');
+
+    // Symbol extra on the registered record: the record is malformed.
+    expect(
+      indexesEnableViolations({
+        table: { indexes: { budget } },
+        defaults: { indexes: budget },
+        record: { ...validRecord(), [Symbol('extra')]: 1 },
+        readReportBytes: readMatching,
+      }),
+    ).toContain('indexes approval record is malformed');
+
+    // Non-enumerable extra inside the record ceilings: malformed, never healthy.
+    const ceilings = { ...((validRecord()['ceilings'] ?? {}) as Record<string, unknown>) };
+    Object.defineProperty(ceilings, 'hidden', { value: 1, enumerable: false });
+    expect(
+      indexesEnableViolations({
+        table: { indexes: { budget } },
+        defaults: { indexes: budget },
+        record: { ...validRecord(), ceilings },
+        readReportBytes: readMatching,
+      }),
+    ).toContain('indexes approval record is malformed');
   });
 });
 
