@@ -43,6 +43,7 @@ import type { SourceShape } from '../src/syntax/index.js';
 import { scanSource } from '../src/syntax/scanner.js';
 import type { SyntaxAccounting, SyntaxScan } from '../src/syntax/scanner.js';
 import { FIXTURES } from './helpers/fixture-registry.js';
+import { INDEX_EXAMPLES } from './helpers/indexes-examples.js';
 import { stage } from './helpers/stage.js';
 
 const BUDGET_DIR = fileURLToPath(new URL('../src/budget/', import.meta.url));
@@ -955,133 +956,8 @@ describe('measure — the index-column count', () => {
     // Every expectation is hand arithmetic on the raw value text — quotes and escapes included —
     // never a copy of the implementation's output: `n` literal commas declare `n + 1` columns.
     // `decoded` is what the accepted decoder retains for the same line (proposal section 10.2).
-    const cases: Array<{
-      readonly label: string;
-      readonly lines: readonly string[];
-      readonly expected: number;
-      readonly decoded: number;
-    }> = [
-      {
-        label: 'idx-01 line 11',
-        lines: ['IndexInfo="ix_a",1,"c1,c2","WITH (x=1)"'],
-        expected: 5,
-        decoded: 2,
-      },
-      {
-        label: 'quoted single column with empty option',
-        lines: ['IndexInfo="ix_b",7,"c3",""'],
-        expected: 4,
-        decoded: 1,
-      },
-      {
-        label: 'two elements, no column list',
-        lines: ['IndexInfo="ix_c",0'],
-        expected: 2,
-        decoded: 0,
-      },
-      {
-        label: 'trailing empty slot',
-        lines: ['IndexInfo="ix",1,"a",'],
-        expected: 4,
-        decoded: 1,
-      },
-      {
-        label: 'trailing comma inside the list',
-        lines: ['IndexInfo="ix",1,"a,b,"'],
-        expected: 5,
-        decoded: 3,
-      },
-      {
-        label: 'written-empty column list',
-        lines: ['IndexInfo="ix",1,"",""'],
-        expected: 4,
-        decoded: 0,
-      },
-      {
-        label: 'comma inside the flag element',
-        lines: ['IndexInfo="ix","7,8","a",""'],
-        expected: 5,
-        decoded: 1,
-      },
-      {
-        label: 'unterminated quote',
-        lines: ['IndexInfo="ix",1,"c1,c2'],
-        expected: 4,
-        decoded: 2,
-      },
-      {
-        label: 'backslash-comma still separates',
-        lines: ['IndexInfo="ix",1,"a\\,b",""'],
-        expected: 5,
-        decoded: 2,
-      },
-      {
-        label: 'backslash-q escape still separates',
-        lines: ['IndexInfo="ix",1,"a\\qb,c",""'],
-        expected: 5,
-        decoded: 2,
-      },
-      {
-        label: 'one-element canonical record',
-        lines: ['IndexInfo="ix"'],
-        expected: 1,
-        decoded: 0,
-      },
-      {
-        label: 'two-element canonical record',
-        lines: ['IndexInfo="ix",1'],
-        expected: 2,
-        decoded: 0,
-      },
-      {
-        label: 'three-element canonical record',
-        lines: ['IndexInfo="ix",1,"a"'],
-        expected: 3,
-        decoded: 1,
-      },
-      {
-        label: 'legacy normal',
-        lines: ['Index=ix_old=0,c1'],
-        expected: 2,
-        decoded: 1,
-      },
-      {
-        label: 'legacy flag only',
-        lines: ['Index=ix=0'],
-        expected: 1,
-        decoded: 0,
-      },
-      {
-        label: 'legacy two columns',
-        lines: ['Index=ix=7,a,b'],
-        expected: 3,
-        decoded: 2,
-      },
-      {
-        label: 'legacy trailing empty collapses',
-        lines: ['Index=ix=0,'],
-        expected: 2,
-        decoded: 0,
-      },
-      {
-        label: 'legacy unrecognised',
-        lines: ['Index=ix'],
-        expected: 1,
-        decoded: 0,
-      },
-      {
-        label: 'raw empty',
-        lines: ['IndexInfo='],
-        expected: 1,
-        decoded: 0,
-      },
-      {
-        label: 'quoted empty',
-        lines: ['IndexInfo=""'],
-        expected: 1,
-        decoded: 0,
-      },
-    ];
+    // The table is shared with the T-39a2 gate tests; this test reads all four fields.
+    const cases = INDEX_EXAMPLES;
 
     for (const { label, lines, expected, decoded } of cases) {
       const scan = scanOf(indexRows(lines));

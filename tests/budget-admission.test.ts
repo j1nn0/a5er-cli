@@ -51,6 +51,7 @@ import {
   ResourceAdmissionError,
   withResourceBudget,
 } from '../src/budget/index.js';
+import { createPipeline } from '../src/pipeline.js';
 import type { SourceShape } from '../src/syntax/index.js';
 
 /** Σ`L²` ceiling for `inspect`/`validate`: 2²⁷, from the unit's specification. */
@@ -429,27 +430,64 @@ describe('admission — the indexes profile (dark)', () => {
     }
   });
 
-  it('drops a member the indexes profile does not declare instead of carrying it into the decision', () => {
-    // A forged ΣL² ceiling on an indexes budget: 0 would be invalid if this profile had one, so the
-    // fact that the call does not throw is the proof that the member is never read.
+  it('rejects an indexes budget carrying a member the profile does not declare', () => {
+    // A forged ΣL² ceiling on an indexes budget is a construction-time fault: unlike envelope
+    // and tables, the indexes arm requires exactly the six declared own keys.
     const forged = {
       ...INDEXES_BUDGET,
       relationValueLengthSquares: 0,
     } as unknown as ResourceBudget;
 
-    const applied = withResourceBudget(forged);
-
-    expect('relationValueLengthSquares' in applied).toBe(false);
-    expect(applied).toEqual(INDEXES_BUDGET);
+    let thrown: unknown = null;
+    try {
+      withResourceBudget(forged);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(ResourceAdmissionError);
+    expect((thrown as Error).message).toBe(
+      'admission: the indexes budget carries members this build does not apply',
+    );
+    expect((thrown as Error).message).not.toContain('relationValueLengthSquares');
+    expect((thrown as Error).message).not.toMatch(/\d/);
   });
 
-  it('drops an unknown extra member on the indexes profile', () => {
+  it('rejects an indexes budget carrying an unknown extra member', () => {
     const forged = {
       ...INDEXES_BUDGET,
       typoMember: 1,
     } as unknown as ResourceBudget;
 
-    expect(withResourceBudget(forged)).toEqual(INDEXES_BUDGET);
+    let thrown: unknown = null;
+    try {
+      withResourceBudget(forged);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(ResourceAdmissionError);
+    expect((thrown as Error).message).toBe(
+      'admission: the indexes budget carries members this build does not apply',
+    );
+    expect((thrown as Error).message).not.toContain('typoMember');
+    expect((thrown as Error).message).not.toMatch(/\d/);
+  });
+
+  it('rejects an indexes budget missing one declared member', () => {
+    const { indexColumnCountUpperBound: _dropped, ...rest } = INDEXES_BUDGET;
+    expect(() => withResourceBudget(rest as unknown as ResourceBudget)).toThrow(
+      'admission: the indexes budget carries members this build does not apply',
+    );
+  });
+
+  it('fails pipeline construction itself for a raw indexes budget with an extra member', () => {
+    const forged = {
+      ...INDEXES_BUDGET,
+      typoMember: 1,
+    } as unknown as ResourceBudget;
+    expect(() => createPipeline(forged)).toThrow(ResourceAdmissionError);
+    expect(() => createPipeline(forged)).toThrow(
+      'admission: the indexes budget carries members this build does not apply',
+    );
   });
 
   it('rejects an indexes ceiling that is not a positive safe integer', () => {

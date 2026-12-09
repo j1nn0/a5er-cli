@@ -79,6 +79,7 @@ import { tablesDiagnosticLines } from '../src/text/index.js';
 import type { IntegrationInput, RejectedInput } from '../src/validate/index.js';
 import { integrate } from '../src/validate/index.js';
 import { stage } from './helpers/stage.js';
+import { INDEX_EXAMPLES } from './helpers/indexes-examples.js';
 /**
  * `scanSource` is **wrapped, not replaced**: the wrapper delegates to the real scan, and its call
  * count is the runtime proof that a pre-scan refusal never reaches the scan. Every other export of
@@ -945,68 +946,73 @@ describe('pipeline admission — the indexes gate (T-39a2)', () => {
     ].join('\n');
   }
 
-  function indexesBudgetWith(indexCeiling: number): ResourceBudget {
-    return createPipeline(
-      withResourceBudget({
-        profile: 'indexes',
-        composedColumnsUpperBound: PERMISSIVE,
-        relationColumnCountUpperBound: PERMISSIVE,
-        entityFieldOccurrences: PERMISSIVE,
-        contentLineOccurrences: PERMISSIVE,
-        indexColumnCountUpperBound: indexCeiling,
-      }),
-    ) as unknown as ResourceBudget;
+  /** A real indexes budget: permissive non-index ceilings with the given index ceiling. */
+  function indexesBudget(indexCeiling: number): ResourceBudget {
+    return withResourceBudget({
+      profile: 'indexes',
+      composedColumnsUpperBound: PERMISSIVE,
+      relationColumnCountUpperBound: PERMISSIVE,
+      entityFieldOccurrences: PERMISSIVE,
+      contentLineOccurrences: PERMISSIVE,
+      indexColumnCountUpperBound: indexCeiling,
+    });
   }
 
   function pipelineWith(indexCeiling: number): (path: string) => IntegrationInput {
-    return createPipeline(
-      withResourceBudget({
-        profile: 'indexes',
-        composedColumnsUpperBound: PERMISSIVE,
-        relationColumnCountUpperBound: PERMISSIVE,
-        entityFieldOccurrences: PERMISSIVE,
-        contentLineOccurrences: PERMISSIVE,
-        indexColumnCountUpperBound: indexCeiling,
-      }),
-    );
+    return createPipeline(indexesBudget(indexCeiling));
   }
 
-  it('admits observed 1 at ceiling 1 through the real pipeline', () => {
-    withTempFile(
-      'index-one.a5er',
-      Buffer.from(indexesDocument(['IndexInfo="ix"']), 'utf8'),
-      (path) => {
-        const input = pipelineWith(1)(path);
-        expect(input.load.ok).toBe(true);
-        expect(integrate(input).status).not.toBe('failed');
-      },
-    );
-  });
+  /** Exactly one index-counter refusal for the case, via the real pipeline. */
+  function expectIndexRefusal(
+    path: string,
+    indexCeiling: number,
+    observed: number,
+    label: string,
+  ): void {
+    const input = pipelineWith(indexCeiling)(path);
+    expect(refusalDetails(input), label).toEqual({
+      counter: 'indexColumnCountUpperBound',
+      observed,
+      ceiling: indexCeiling,
+    });
+    if (!input.load.ok) {
+      expect(input.load.diagnostics, label).toHaveLength(1);
+    }
+  }
 
-  it('refuses observed greater than 1 at ceiling observed-minus-1 and admits at ceiling observed', () => {
-    const cases: Array<{ readonly lines: readonly string[]; readonly observed: number }> = [
-      { lines: ['IndexInfo="ix",1'], observed: 2 },
-      { lines: ['IndexInfo="ix",1,"a"'], observed: 3 },
-      { lines: ['IndexInfo="ix_a",1,"c1,c2","WITH (x=1)"'], observed: 5 },
-    ];
-    for (const { lines, observed } of cases) {
-      withTempFile('index-refused.a5er', Buffer.from(indexesDocument(lines), 'utf8'), (path) => {
-        const refusedInput = pipelineWith(observed - 1)(path);
-        expect(refusalDetails(refusedInput)).toEqual({
-          counter: 'indexColumnCountUpperBound',
-          observed,
-          ceiling: observed - 1,
-        });
-        const admittedInput = pipelineWith(observed)(path);
-        expect(admittedInput.load.ok).toBe(true);
+  /** The admitted half of the boundary: the document loads and integrates cleanly. */
+  function expectIndexAdmitted(path: string, indexCeiling: number, label: string): void {
+    const input = pipelineWith(indexCeiling)(path);
+    expect(input.load.ok, label).toBe(true);
+    expect(integrate(input).status, label).not.toBe('failed');
+  }
+
+  it('admits observed 0 under a valid positive ceiling and observed 1 at ceiling 1', () => {
+    for (const { label, lines, expected } of INDEX_EXAMPLES) {
+      if (expected > 1) continue;
+      withTempFile('index-admitted.a5er', Buffer.from(indexesDocument(lines), 'utf8'), (path) => {
+        expectIndexAdmitted(path, 1, label);
       });
     }
   });
 
-  it('refuses through runIndexesCommand in both formats with the failed framing', async () => {
-    const lines = ['IndexInfo="ix",1,"a"'];
-    const observed = 3;
-    const ceiling = observed - 1;
+  it('refuses observed greater than 1 at ceiling observed-minus-1 and admits at ceiling observed', () => {
+    for (const { label, lines, expected } of INDEX_EXAMPLES) {
+      if (expected <= 1) continue;
+      withTempFile('index-refused.a5er', Buffer.from(indexesDocument(lines), 'utf8'), (path) => {
+        expectIndexRefusal(path, expected - 1, expected, label);
+        expectIndexAdmitted(path, expected, label);
+      });
+    }
+  });
+
+  /** One refusal through the command seam, asserted in both formats. */
+  async function expectIndexesRefusalBothFormats(
+    lines: readonly string[],
+    observed: number,
+    ceiling: number,
+    label: string,
+  ): Promise<void> {
     await inTempFile('index-refused.a5er', indexesDocument(lines), async (path) => {
       for (const format of ['json', 'text'] as const) {
         const stdout = capture();
@@ -1023,28 +1029,28 @@ describe('pipeline admission — the indexes gate (T-39a2)', () => {
             phases.push(phase);
           },
         });
-        expect(code, format).toBe(1);
-        expect(phases, format).toEqual([1]);
-        expect(stderr.chunks.join(''), format).toBe(BUDGET_LINE);
+        expect(code, `${label} ${format}`).toBe(1);
+        expect(phases, `${label} ${format}`).toEqual([1]);
+        expect(stderr.chunks.join(''), `${label} ${format}`).toBe(BUDGET_LINE);
         const written = stdout.chunks.join('');
         if (format === 'text') {
-          expect(written, format).toContain('# status: failed');
-          expect(written, format).toContain('# indexes: none (status failed)');
-          expect(written, format).not.toContain('SECTION');
+          expect(written, `${label} ${format}`).toContain('# status: failed');
+          expect(written, `${label} ${format}`).toContain('# indexes: none (status failed)');
+          expect(written, `${label} ${format}`).not.toContain('SECTION');
           continue;
         }
         const document = JSON.parse(written) as Record<string, unknown>;
-        expect(document['command'], format).toBe('indexes');
-        expect(document['status'], format).toBe('failed');
-        expect(document['source'], format).toBeNull();
-        expect(document['result'], format).toBeNull();
-        expect(document['completeness'], format).toBeNull();
-        expect(document['unsupported'], format).toEqual([]);
-        expect(document['limits'], format).toEqual({
+        expect(document['command'], `${label} ${format}`).toBe('indexes');
+        expect(document['status'], `${label} ${format}`).toBe('failed');
+        expect(document['source'], `${label} ${format}`).toBeNull();
+        expect(document['result'], `${label} ${format}`).toBeNull();
+        expect(document['completeness'], `${label} ${format}`).toBeNull();
+        expect(document['unsupported'], `${label} ${format}`).toEqual([]);
+        expect(document['limits'], `${label} ${format}`).toEqual({
           maxBytes: DEFAULT_LIMITS.maxBytes,
           truncated: false,
         });
-        expect(document['diagnostics'], format).toEqual([
+        expect(document['diagnostics'], `${label} ${format}`).toEqual([
           {
             code: 'E_LIMIT_BUDGET',
             severity: 'fatal',
@@ -1056,10 +1062,14 @@ describe('pipeline admission — the indexes gate (T-39a2)', () => {
         ]);
       }
     });
-  });
+  }
 
-  it('admits the same document through runIndexesCommand at ceiling observed', async () => {
-    const lines = ['IndexInfo="ix",1,"a"'];
+  /** One admission through the command seam, asserted in both formats. */
+  async function expectIndexesAdmittedBothFormats(
+    lines: readonly string[],
+    ceiling: number,
+    label: string,
+  ): Promise<void> {
     await inTempFile('index-admitted.a5er', indexesDocument(lines), async (path) => {
       for (const format of ['json', 'text'] as const) {
         const stdout = capture();
@@ -1070,16 +1080,25 @@ describe('pipeline admission — the indexes gate (T-39a2)', () => {
           format,
           stdout: stdout.stream,
           stderr: stderr.stream,
-          pipeline: pipelineWith(3),
+          pipeline: pipelineWith(ceiling),
         });
-        expect(code, format).toBe(0);
-        expect(stderr.chunks.join(''), format).toBe('');
+        expect(code, `${label} ${format}`).toBe(0);
+        expect(stderr.chunks.join(''), `${label} ${format}`).toBe('');
       }
     });
+  }
+
+  it('refuses every observed-greater-than-1 case through runIndexesCommand in both formats', async () => {
+    for (const { label, lines, expected } of INDEX_EXAMPLES) {
+      if (expected <= 1) continue;
+      await expectIndexesRefusalBothFormats(lines, expected, expected - 1, label);
+    }
   });
 
-  it('uses withResourceBudget construction, so an unused helper stays covered', () => {
-    expect(indexesBudgetWith(7)).toBeDefined();
+  it('admits every case at ceiling observed through runIndexesCommand in both formats', async () => {
+    for (const { label, lines, expected } of INDEX_EXAMPLES) {
+      await expectIndexesAdmittedBothFormats(lines, Math.max(expected, 1), label);
+    }
   });
 });
 

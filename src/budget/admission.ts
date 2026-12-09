@@ -297,8 +297,19 @@ export function withResourceBudget(budget: ResourceBudget): ResourceBudget {
   }
 
   // Explicit, and not the fall-through of the branches above: at runtime this is the third value
-  // the discriminant is allowed to take, not whatever is left over.
+  // the discriminant is allowed to take, not whatever is left over. Unlike envelope and tables,
+  // which ignore undeclared members, indexes requires exactly the six declared own keys: a
+  // missing or extra member is a construction-time fault, never a silent drop.
   if (budget.profile === 'indexes') {
+    const ownKeys = Object.keys(budget).sort().join(',');
+    if (
+      ownKeys !==
+      'composedColumnsUpperBound,contentLineOccurrences,entityFieldOccurrences,indexColumnCountUpperBound,profile,relationColumnCountUpperBound'
+    ) {
+      throw new ResourceAdmissionError(
+        'the indexes budget carries members this build does not apply',
+      );
+    }
     return {
       profile: 'indexes',
       composedColumnsUpperBound: checkedCeiling(
