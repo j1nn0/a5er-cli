@@ -299,40 +299,25 @@ describe('indexes enable guard — production configuration while dark', () => {
 
   it('loads the real record file path: ENOENT is absent, nothing else is healthy', () => {
     const load = loadIndexesRecordFile();
-    if (load.status === 'absent') {
-      // Today's dark normal: the file does not exist, so the guard runs record-absent
-      // over the real table and defaults and must not read any report.
-      let readCalls = 0;
-      const violations = indexesEnableViolations({
-        table: COMMAND_TABLE,
-        defaults: DEFAULT_RESOURCE_BUDGETS,
-        record: undefined,
-        readReportBytes: (): Uint8Array => {
-          readCalls += 1;
-          throw new Error('must not read while dark');
-        },
-      });
-      expect(violations).toEqual([]);
-      expect(readCalls).toBe(0);
-    } else if (load.status === 'present') {
-      // WU-7 merged: the bytes came from the real file, never cwd-dependent. With the
-      // dark table the guard still passes without reading any report (state ii).
-      let readCalls = 0;
-      const violations = indexesEnableViolations({
-        table: COMMAND_TABLE,
-        defaults: DEFAULT_RESOURCE_BUDGETS,
-        record: load.text,
-        readReportBytes: (): Uint8Array => {
-          readCalls += 1;
-          throw new Error('must not read while unregistered');
-        },
-      });
-      expect(violations).toEqual([]);
-      expect(readCalls).toBe(0);
-    } else {
+    if (load.status === 'unreadable') {
       // Any non-ENOENT read failure is never the healthy absent state: fail loudly.
       throw load.error;
     }
+    // The real table, real defaults, real record, and real report reader: absent
+    // today, so the guard passes without reading any report; a registered real
+    // setup reaches the report digest comparison through this same structure.
+    let readCalls = 0;
+    const violations = indexesEnableViolations({
+      table: COMMAND_TABLE,
+      defaults: DEFAULT_RESOURCE_BUDGETS,
+      record: load.status === 'present' ? load.text : undefined,
+      readReportBytes: (report): Uint8Array => {
+        readCalls += 1;
+        return readRepositoryReportBytes(report);
+      },
+    });
+    expect(violations).toEqual([]);
+    expect(readCalls).toBe(0);
   });
 
   it('reads the real repository report path with raw bytes and no newline conversion', () => {

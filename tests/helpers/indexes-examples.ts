@@ -153,4 +153,15 @@ export const INDEX_EXAMPLES: readonly IndexExample[] = [
     expected: 0,
     decoded: 0,
   },
+  {
+    label: 'two canonical and two legacy occurrences',
+    lines: [
+      'IndexInfo="ix1",1,"a",""',
+      'IndexInfo="ix2",0,"b",""',
+      'Index=lx1=0,c1',
+      'Index=lx2=0,c1',
+    ],
+    expected: 12,
+    decoded: 4,
+  },
 ];
