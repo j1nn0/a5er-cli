@@ -38,7 +38,7 @@
  * clock, environment or V8 heap figure is consulted, no parser or decoder is re-implemented, and
  * the same scan yields the same result. One pass over the sections and every section entry,
  * `O(S+E+ΣL)` with `S` sections, `E` key plus raw-line entries and `ΣL` the UTF-16 code units of
- * the `Fields1`/`Fields2` values, which are also walked once — character by character, allocating no
+ * the `Fields1`/`Fields2` and `IndexInfo`/`Index` values, which are also walked once — character by character, allocating no
  * list — with a fixed-size group of counters and no input-proportional intermediate array.
  *
  * Not to be confused with `src/text/tables.ts`, which has a private `measure(rows)` that measures
@@ -172,6 +172,25 @@ function addRelationColumns(total: number, value: string): number {
     relationColumnsOfValue(value),
     'counters.relationColumnCountUpperBound',
   );
+}
+/**
+ * The index columns one raw `IndexInfo`/`Index` value declares: `1 + its literal commas`.
+ *
+ * A character scan, not `split(',').length`: splitting would allocate an array and one substring per
+ * column, and this figure is read for every index value of every document. The caller has already
+ * proven the value is a string (`checkedValueLength`), so no type check is repeated here.
+ */
+function indexColumnsOfValue(value: string): number {
+  let columns = 1;
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) === 0x2c) columns += 1;
+  }
+  return columns;
+}
+
+/** `total + the index columns one raw value declares`, the running total checked after the add. */
+function addIndexColumns(total: number, value: string): number {
+  return checkedAdded(total, indexColumnsOfValue(value), 'counters.indexColumnCountUpperBound');
 }
 
 /**
@@ -375,6 +394,27 @@ export interface ResourceCounters {
    * bounded by the pre-scan content-line ceiling instead (`architecture.md` §10.5).
    */
   readonly relationColumnCountUpperBound: number;
+  /**
+   * Σ over every `IndexInfo`/`Index` key occurrence in an entity section of 1 + the number of
+   * literal commas in the raw value text, quoting and escapes included.
+   *
+   * Only `[Entity]` sections count, only the exact key texts `IndexInfo` and `Index` count, every
+   * duplicate key counts once per occurrence, a value with no text at all (`IndexInfo=`) adds `1`, and
+   * an `IndexInfo`/`Index` line in any other section adds nothing. `IndexOption` is never counted:
+   * its payload decodes to one value, not to a column list.
+   *
+   * **An upper bound on the decoded index columns, not a promise of equality.** For every key line
+   * the observation is `1 + its raw commas` and it is at least the number of `Value<string>` objects
+   * the decoder puts in that record's `columns`; the over-count is not a constant. A canonical record
+   * splits one quoted element's content, a legacy record splits the payload past the first `=`, and an
+   * absent or empty element decodes to no columns while still contributing the `+1`.
+   *
+   * **Range.** Per value `commas + 1 ≤ L + 1 ≤ maxLineLength + 1` (4,194,305), and the running total
+   * is at most `occurrences × (maxLineLength + 1) ≤ 2,000,000 × 4,194,305 ≈ 8.4·10¹²`, far below
+   * `Number.MAX_SAFE_INTEGER`. It is accumulated through `checkedAdded()`, so an anomalous scan throws
+   * `ResourceMeasureError` instead of publishing a rounded figure.
+   */
+  readonly indexColumnCountUpperBound: number;
 }
 
 /**
@@ -462,9 +502,8 @@ function assertPublishedNumbers(value: unknown, path: string): void {
  * comment for why every figure here is a structural fact or a documented upper bound.
  *
  * numeric field of `scan.accounting` is read through `checkedCount()`, every section kind and every
- * `Fields1`/`Fields2` value is checked before it is counted, the two bound aggregates use
- * `checkedProduct()` and `checkedSum()`, the relation-column count and Σ`L²` are accumulated with the
- * same `checkedAdded()` rule, and the finished counters and bounds are checked once more before they
+ * `Fields1`/`Fields2` and `IndexInfo`/`Index` value is checked before it is counted, the two bound aggregates use
+ * `checkedProduct()` and `checkedSum()`, the relation-column count, the index-column count and Σ`L²` are accumulated with the
  * are returned.
  * before they are returned. A value that is not a non-negative safe integer — or that has the wrong
  * type for the field it feeds — throws `ResourceMeasureError`; there is no clamp, no rounding and no
@@ -517,6 +556,7 @@ export function measure(scan: SyntaxScan): ResourceMeasure {
   let fields2ValueCodeUnits = 0;
   let relationValueLengthSquares = 0;
   let relationColumnCountUpperBound = 0;
+  let indexColumnCountUpperBound = 0;
 
   for (const section of scan.sections) {
     // The kind is checked before it is written: an undeclared one would otherwise create a NaN
@@ -532,6 +572,13 @@ export function measure(scan: SyntaxScan): ResourceMeasure {
         // reads it, and is preserved as an unknown key rather than counted here.
         if (entry.key === 'Field') entityFieldOccurrences += 1;
         else if (entry.key === 'UsingCommonColumns') entityUsingCommonColumnsOccurrences += 1;
+        else if (entry.key === 'IndexInfo' || entry.key === 'Index') {
+          // The value is proven to be a string before it is counted: a hand-built non-string
+          // value must throw `ResourceMeasureError`, never a silent 0. Quotes, escapes and
+          // malformed text count as-is, character by character: no split array, no decoder.
+          checkedValueLength(entry.value, 'counters.indexColumnCountUpperBound');
+          indexColumnCountUpperBound = addIndexColumns(indexColumnCountUpperBound, entry.value);
+        }
       }
     } else if (kind === 'Manager') {
       for (const entry of section.entries) {
@@ -612,6 +659,7 @@ export function measure(scan: SyntaxScan): ResourceMeasure {
       fields2ValueCodeUnits,
       relationValueLengthSquares,
       relationColumnCountUpperBound,
+      indexColumnCountUpperBound,
     },
     bounds: { composedColumnsUpperBound, relationColumnSlotsUpperBound },
     accounting,

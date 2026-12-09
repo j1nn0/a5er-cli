@@ -5,7 +5,7 @@
  * composition is willing to pay it*, and nothing else: no diagnostic, no exit code, no I/O. The
  * caller (`src/pipeline.ts`) turns a refusal into the `E_LIMIT_BUDGET` fatal.
  *
- * **Two compositions, two profiles.** `inspect` and `validate` build one envelope string, then the
+ * **Three compositions, three profiles.** `inspect` and `validate` build one envelope string, then the
  * `tables` projection renders that record again — but the amplification is not the same, so the
  * ceilings are not either. The profile is a discriminated union rather than a set of numbers with a
  * switch that might be forgotten: `tables` has no `relationValueLengthSquares` member at all, so
@@ -16,13 +16,15 @@
  *   amplification), then `composedColumnsUpperBound.upperBound` (the common-column composition).
  * - **`tables`**: `composedColumnsUpperBound.upperBound` first, then `relationColumnCountUpperBound`
  *   (the columns the relation stage retains).
+ * - **`indexes`** (dark): `composedColumnsUpperBound.upperBound` first, then
+ *   `relationColumnCountUpperBound`, then `indexColumnCountUpperBound` (the columns the index
+ *   stage retains) last.
  *
  * **Two entry points, one rule.** `admit()` decides a finished `measure()`; `admitShape()` decides
  * the pre-scan figures `measureSourceShape()` counts, so a Field- or content-heavy document can be
  * refused before the scan allocates its records (U5-ADMIT2). Both compare `observed <= ceiling`,
- * both prove every figure they read before they compare any of them, and both resolve the budget
  * through `withResourceBudget()`, so there is one validation path and one comparison rule. The two
- * pre-scan figures are members of *both* profiles: the scan they protect runs for every command.
+ * pre-scan figures are members of every profile: the scan they protect runs for every command.
  *
  * **The rule is a comparison, not a policy.** `observed <= ceiling` admits; `observed > ceiling`
  * refuses. A figure *at* the ceiling is accepted, because the ceilings below were chosen as values
@@ -44,18 +46,16 @@
 import type { SourceShape } from '../syntax/shape.js';
 import type { ResourceMeasure } from './measure.js';
 
-/** The two compositions that read a document, each with its own ceilings. */
-export type BudgetProfile = 'envelope' | 'tables';
+/** The three compositions that read a document, each with its own ceilings. */
+export type BudgetProfile = 'envelope' | 'tables' | 'indexes';
 
 /**
  * The counters a budget can cap.
  *
- * Three of them are the figures `measure()` publishes after the scan — `relationValueLengthSquares`
+ * Four of them are the figures `measure()` publishes after the scan — `relationValueLengthSquares`
  * (Σ`L²` over relation values), `composedColumnsUpperBound` (`[Entity]` sections × decoded
- * `CommonField` declarations) and `relationColumnCountUpperBound` (the columns the relation stage
- * retains) — and two are the pre-scan figures `measureSourceShape()` counts before the scan exists:
- * `entityFieldOccurrences` (`Field=` lines in `[Entity]` sections) and `contentLineOccurrences`
- * (section headers, keys and raw lines together).
+ * `CommonField` declarations), `relationColumnCountUpperBound` (the columns the relation stage
+ * retains) and `indexColumnCountUpperBound` (the columns the index stage retains) — and two are the pre-scan figures `measureSourceShape()` counts before the scan exists:
  *
  * Byte counts are already refused by `io/`/`decode/` and never appear here. Neither do total lines,
  * comments or blank lines: the read limits bound the input, and the pre-scan ceilings cap the two
@@ -65,6 +65,7 @@ export type BudgetCounter =
   | 'relationValueLengthSquares'
   | 'composedColumnsUpperBound'
   | 'relationColumnCountUpperBound'
+  | 'indexColumnCountUpperBound'
   | 'entityFieldOccurrences'
   | 'contentLineOccurrences';
 
@@ -111,8 +112,25 @@ export interface TablesResourceBudget {
   readonly contentLineOccurrences: number;
 }
 
+/**
+ * The ceilings `indexes` applies: the `tables` composition plus the retained index columns.
+ *
+ * Σ`L²` has no member here on purpose, for the same reason it has none on `tables`. The
+ * retained index-column count is a different figure and a real cost here, compared **last**,
+ * so a document over an earlier ceiling still reports the reason the shared composition
+ * reported before this member existed.
+ */
+export interface IndexesResourceBudget {
+  readonly profile: 'indexes';
+  readonly composedColumnsUpperBound: number;
+  readonly relationColumnCountUpperBound: number;
+  readonly entityFieldOccurrences: number;
+  readonly contentLineOccurrences: number;
+  readonly indexColumnCountUpperBound: number;
+}
+
 /** One complete, profile-specific set of ceilings. */
-export type ResourceBudget = EnvelopeResourceBudget | TablesResourceBudget;
+export type ResourceBudget = EnvelopeResourceBudget | TablesResourceBudget | IndexesResourceBudget;
 
 /**
  * The ceilings this build applies, per profile.
@@ -162,7 +180,7 @@ export const DEFAULT_RESOURCE_BUDGETS = Object.freeze({
     entityFieldOccurrences: 500_000,
     contentLineOccurrences: 1_000_000,
   }),
-}) satisfies Readonly<Record<BudgetProfile, ResourceBudget>>;
+}) satisfies Readonly<{ envelope: EnvelopeResourceBudget; tables: TablesResourceBudget }>;
 
 /**
  * The admission module's own contract violation: a ceiling it was handed, or an observation it was
@@ -221,12 +239,10 @@ const UNKNOWN_PROFILE = 'the budget names a profile this build does not apply';
  *
  * **The discriminant is checked here, never taken from the type.** `ResourceBudget` is a union the
  * compiler knows and the runtime does not: a `.js` caller, a `JSON.parse()`d record or a cast hands
- * this function an object whose `profile` is any value at all, `undefined` included. So the profile
- * is read first, and a value that is not one of this build's two — another string, an empty one, a
+ * is read first, and a value that is not one of this build's three — another string, an empty one, a
  * differently cased one, `null`, a number — throws instead of falling into the `tables` branch.
- * That branch is the last one left, and a last arm that doubles as "anything else" is how an
- * unknown profile silently acquires the tables ceilings. The message is fixed, so no value travels
- * in it.
+ * That branch is not the last one left, and no arm doubles as "anything else": an unknown
+ * profile never silently acquires another profile's ceilings. The message is fixed, so no value travels
  */
 export function withResourceBudget(budget: ResourceBudget): ResourceBudget {
   // A type is not a check: `null`, `undefined` and every non-object reach this point at runtime.
@@ -256,8 +272,8 @@ export function withResourceBudget(budget: ResourceBudget): ResourceBudget {
     };
   }
 
-  // Explicit, and not the `else` of the branch above: at runtime this is the second and last value
-  // the discriminant is allowed to take, not whatever is left over.
+  // Explicit, and not the `else` of a branch above: at runtime each arm is one allowed value
+  // of the discriminant, never whatever is left over.
   if (budget.profile === 'tables') {
     return {
       profile: 'tables',
@@ -276,6 +292,34 @@ export function withResourceBudget(budget: ResourceBudget): ResourceBudget {
       contentLineOccurrences: checkedCeiling(
         budget.contentLineOccurrences,
         'contentLineOccurrences',
+      ),
+    };
+  }
+
+  // Explicit, and not the fall-through of the branches above: at runtime this is the third value
+  // the discriminant is allowed to take, not whatever is left over.
+  if (budget.profile === 'indexes') {
+    return {
+      profile: 'indexes',
+      composedColumnsUpperBound: checkedCeiling(
+        budget.composedColumnsUpperBound,
+        'composedColumnsUpperBound',
+      ),
+      relationColumnCountUpperBound: checkedCeiling(
+        budget.relationColumnCountUpperBound,
+        'relationColumnCountUpperBound',
+      ),
+      entityFieldOccurrences: checkedCeiling(
+        budget.entityFieldOccurrences,
+        'entityFieldOccurrences',
+      ),
+      contentLineOccurrences: checkedCeiling(
+        budget.contentLineOccurrences,
+        'contentLineOccurrences',
+      ),
+      indexColumnCountUpperBound: checkedCeiling(
+        budget.indexColumnCountUpperBound,
+        'indexColumnCountUpperBound',
       ),
     };
   }
@@ -316,6 +360,9 @@ function refuseIfOver(
  * first, so a document that is over both reports the relation value proxy rather than the composed
  * bound. `tables` compares the composed bound first and the retained relation-column count second, so
  * a document over both reports the reason this profile already reported, and it never reads Σ`L²`.
+ * `indexes` compares the composed bound first, the retained relation-column count second and the
+ * retained index-column count last, so a document over an earlier ceiling still reports the earlier
+ * reason, and it never reads Σ`L²`.
  *
  * **Every observation this profile reads is proved comparable before the first comparison.** The
  * order that decides the answer and the order that decides "can I decide?" are not the same one: a
@@ -362,23 +409,70 @@ export function admit(measurement: ResourceMeasure, budget: ResourceBudget): Adm
   // `tables` reads two figures. Both are proved comparable before either is compared, and the
   // composed bound keeps its first place: adding a counter must not change which reason a document
   // over both reports today.
-  const composedColumns = checkedObserved(
-    measurement.bounds.composedColumnsUpperBound.upperBound,
-    'composedColumnsUpperBound',
-  );
-  const relationColumns = checkedObserved(
-    measurement.counters.relationColumnCountUpperBound,
-    'relationColumnCountUpperBound',
-  );
-
-  return (
-    refuseIfOver(composedColumns, applied.composedColumnsUpperBound, 'composedColumnsUpperBound') ??
-    refuseIfOver(
-      relationColumns,
-      applied.relationColumnCountUpperBound,
+  if (applied.profile === 'tables') {
+    const composedColumns = checkedObserved(
+      measurement.bounds.composedColumnsUpperBound.upperBound,
+      'composedColumnsUpperBound',
+    );
+    const relationColumns = checkedObserved(
+      measurement.counters.relationColumnCountUpperBound,
       'relationColumnCountUpperBound',
-    ) ?? { admitted: true }
-  );
+    );
+
+    return (
+      refuseIfOver(
+        composedColumns,
+        applied.composedColumnsUpperBound,
+        'composedColumnsUpperBound',
+      ) ??
+      refuseIfOver(
+        relationColumns,
+        applied.relationColumnCountUpperBound,
+        'relationColumnCountUpperBound',
+      ) ?? { admitted: true }
+    );
+  }
+
+  // `indexes` reads three figures. All three are proved comparable before the first comparison,
+  // then the comparisons run in the fixed order composed, relation, index. The new counter is
+  // last, so a document refused today under the shared composition still reports the earlier
+  // reason. `indexes` never reads `relationValueLengthSquares`.
+  if (applied.profile === 'indexes') {
+    const indexesComposed = checkedObserved(
+      measurement.bounds.composedColumnsUpperBound.upperBound,
+      'composedColumnsUpperBound',
+    );
+    const indexesRelation = checkedObserved(
+      measurement.counters.relationColumnCountUpperBound,
+      'relationColumnCountUpperBound',
+    );
+    const indexColumns = checkedObserved(
+      measurement.counters.indexColumnCountUpperBound,
+      'indexColumnCountUpperBound',
+    );
+
+    return (
+      refuseIfOver(
+        indexesComposed,
+        applied.composedColumnsUpperBound,
+        'composedColumnsUpperBound',
+      ) ??
+      refuseIfOver(
+        indexesRelation,
+        applied.relationColumnCountUpperBound,
+        'relationColumnCountUpperBound',
+      ) ??
+      refuseIfOver(
+        indexColumns,
+        applied.indexColumnCountUpperBound,
+        'indexColumnCountUpperBound',
+      ) ?? {
+        admitted: true,
+      }
+    );
+  }
+
+  throw new ResourceAdmissionError(UNKNOWN_PROFILE);
 }
 
 /**

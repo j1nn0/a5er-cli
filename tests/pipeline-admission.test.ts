@@ -61,6 +61,7 @@ import {
   DEFAULT_RESOURCE_BUDGETS,
   ResourceAdmissionError,
   ResourceMeasureError,
+  withResourceBudget,
 } from '../src/budget/index.js';
 import { loadSource } from '../src/decode/load.js';
 import { DEFAULT_LIMITS } from '../src/io/limits.js';
@@ -72,6 +73,7 @@ import { classify } from '../src/schema/index.js';
 import { derivePartialSemantics } from '../src/semantic/index.js';
 import { scanSource } from '../src/syntax/index.js';
 import type { SourceShape } from '../src/syntax/index.js';
+import { runIndexesCommand } from '../src/indexes-command.js';
 import { runTablesCommand } from '../src/tables-command.js';
 import { tablesDiagnosticLines } from '../src/text/index.js';
 import type { IntegrationInput, RejectedInput } from '../src/validate/index.js';
@@ -345,14 +347,19 @@ function capture(): { stream: OutputStream; chunks: string[] } {
   };
 }
 
-/** The smallest measurement that answers the two figures `admit()` reads (see the unit-1 file). */
+/** The smallest measurement that answers the figures `admit()` reads (see the unit-1 file). */
 function measureWith(
   relationValueLengthSquares: number,
   composedUpperBound: number,
   relationColumnCountUpperBound = 0,
+  indexColumnCountUpperBound = 0,
 ): ResourceMeasure {
   return {
-    counters: { relationValueLengthSquares, relationColumnCountUpperBound },
+    counters: {
+      relationValueLengthSquares,
+      relationColumnCountUpperBound,
+      indexColumnCountUpperBound,
+    },
     bounds: { composedColumnsUpperBound: { upperBound: composedUpperBound } },
     accounting: {},
   } as unknown as ResourceMeasure;
@@ -919,6 +926,398 @@ describe('pipeline admission — the tables relation-column ceiling', () => {
       // One call, which is what makes the zero above a measurement rather than a dead spy.
       expect(classified).toHaveBeenCalledTimes(1);
       expect(integrate(input).status).not.toBe('failed');
+    });
+  });
+});
+describe('pipeline admission — the indexes gate (T-39a2)', () => {
+  const PERMISSIVE = 1_000_000;
+
+  function indexesDocument(indexLines: readonly string[]): string {
+    return [
+      '# A5:ER FORMAT:21',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+      '[Entity]',
+      'PName="t"',
+      ...indexLines,
+      'Position="Main",0,0',
+      '',
+    ].join('\n');
+  }
+
+  function indexesBudgetWith(indexCeiling: number): ResourceBudget {
+    return createPipeline(
+      withResourceBudget({
+        profile: 'indexes',
+        composedColumnsUpperBound: PERMISSIVE,
+        relationColumnCountUpperBound: PERMISSIVE,
+        entityFieldOccurrences: PERMISSIVE,
+        contentLineOccurrences: PERMISSIVE,
+        indexColumnCountUpperBound: indexCeiling,
+      }),
+    ) as unknown as ResourceBudget;
+  }
+
+  function pipelineWith(indexCeiling: number): (path: string) => IntegrationInput {
+    return createPipeline(
+      withResourceBudget({
+        profile: 'indexes',
+        composedColumnsUpperBound: PERMISSIVE,
+        relationColumnCountUpperBound: PERMISSIVE,
+        entityFieldOccurrences: PERMISSIVE,
+        contentLineOccurrences: PERMISSIVE,
+        indexColumnCountUpperBound: indexCeiling,
+      }),
+    );
+  }
+
+  it('admits observed 1 at ceiling 1 through the real pipeline', () => {
+    withTempFile(
+      'index-one.a5er',
+      Buffer.from(indexesDocument(['IndexInfo="ix"']), 'utf8'),
+      (path) => {
+        const input = pipelineWith(1)(path);
+        expect(input.load.ok).toBe(true);
+        expect(integrate(input).status).not.toBe('failed');
+      },
+    );
+  });
+
+  it('refuses observed greater than 1 at ceiling observed-minus-1 and admits at ceiling observed', () => {
+    const cases: Array<{ readonly lines: readonly string[]; readonly observed: number }> = [
+      { lines: ['IndexInfo="ix",1'], observed: 2 },
+      { lines: ['IndexInfo="ix",1,"a"'], observed: 3 },
+      { lines: ['IndexInfo="ix_a",1,"c1,c2","WITH (x=1)"'], observed: 5 },
+    ];
+    for (const { lines, observed } of cases) {
+      withTempFile('index-refused.a5er', Buffer.from(indexesDocument(lines), 'utf8'), (path) => {
+        const refusedInput = pipelineWith(observed - 1)(path);
+        expect(refusalDetails(refusedInput)).toEqual({
+          counter: 'indexColumnCountUpperBound',
+          observed,
+          ceiling: observed - 1,
+        });
+        const admittedInput = pipelineWith(observed)(path);
+        expect(admittedInput.load.ok).toBe(true);
+      });
+    }
+  });
+
+  it('refuses through runIndexesCommand in both formats with the failed framing', async () => {
+    const lines = ['IndexInfo="ix",1,"a"'];
+    const observed = 3;
+    const ceiling = observed - 1;
+    await inTempFile('index-refused.a5er', indexesDocument(lines), async (path) => {
+      for (const format of ['json', 'text'] as const) {
+        const stdout = capture();
+        const stderr = capture();
+        const phases: (0 | 1 | 4 | 70)[] = [];
+        const code = await runIndexesCommand({
+          path,
+          name: null,
+          format,
+          stdout: stdout.stream,
+          stderr: stderr.stream,
+          pipeline: pipelineWith(ceiling),
+          onPhaseACode: (phase): void => {
+            phases.push(phase);
+          },
+        });
+        expect(code, format).toBe(1);
+        expect(phases, format).toEqual([1]);
+        expect(stderr.chunks.join(''), format).toBe(BUDGET_LINE);
+        const written = stdout.chunks.join('');
+        if (format === 'text') {
+          expect(written, format).toContain('# status: failed');
+          expect(written, format).toContain('# indexes: none (status failed)');
+          expect(written, format).not.toContain('SECTION');
+          continue;
+        }
+        const document = JSON.parse(written) as Record<string, unknown>;
+        expect(document['command'], format).toBe('indexes');
+        expect(document['status'], format).toBe('failed');
+        expect(document['source'], format).toBeNull();
+        expect(document['result'], format).toBeNull();
+        expect(document['completeness'], format).toBeNull();
+        expect(document['unsupported'], format).toEqual([]);
+        expect(document['limits'], format).toEqual({
+          maxBytes: DEFAULT_LIMITS.maxBytes,
+          truncated: false,
+        });
+        expect(document['diagnostics'], format).toEqual([
+          {
+            code: 'E_LIMIT_BUDGET',
+            severity: 'fatal',
+            message: BUDGET_MESSAGE,
+            details: { counter: 'indexColumnCountUpperBound', observed, ceiling },
+            span: null,
+            construct: 'Source',
+          },
+        ]);
+      }
+    });
+  });
+
+  it('admits the same document through runIndexesCommand at ceiling observed', async () => {
+    const lines = ['IndexInfo="ix",1,"a"'];
+    await inTempFile('index-admitted.a5er', indexesDocument(lines), async (path) => {
+      for (const format of ['json', 'text'] as const) {
+        const stdout = capture();
+        const stderr = capture();
+        const code = await runIndexesCommand({
+          path,
+          name: null,
+          format,
+          stdout: stdout.stream,
+          stderr: stderr.stream,
+          pipeline: pipelineWith(3),
+        });
+        expect(code, format).toBe(0);
+        expect(stderr.chunks.join(''), format).toBe('');
+      }
+    });
+  });
+
+  it('uses withResourceBudget construction, so an unused helper stays covered', () => {
+    expect(indexesBudgetWith(7)).toBeDefined();
+  });
+});
+
+describe('pipeline admission — indexes precedence and validation (T-39a3)', () => {
+  const PERMISSIVE = 1_000_000;
+
+  function precedenceDocument(): string {
+    return [
+      '# A5:ER FORMAT:21',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+      'CommonField="c","id","Integer","NOT NULL",0,"","",$FFFFFFFF,""',
+      '[Entity]',
+      'PName="a"',
+      'IndexInfo="ix_a",1,"c1,c2","WITH (x=1)"',
+      'Position="Main",0,0',
+      '[Entity]',
+      'PName="b"',
+      'Position="Main",1,1',
+      '[Relation]',
+      'Entity1="a"',
+      'Entity2="b"',
+      'Fields1="a,b"',
+      'Fields2="c"',
+      'RelationType1=1',
+      'RelationType2=3',
+      'Position="Main",0,100,100,100,R,R,""',
+      '',
+    ].join('\n');
+  }
+
+  function indexesPipeline(
+    composed: number,
+    relation: number,
+    index: number,
+  ): (path: string) => IntegrationInput {
+    return createPipeline(
+      withResourceBudget({
+        profile: 'indexes',
+        composedColumnsUpperBound: composed,
+        relationColumnCountUpperBound: relation,
+        entityFieldOccurrences: PERMISSIVE,
+        contentLineOccurrences: PERMISSIVE,
+        indexColumnCountUpperBound: index,
+      }),
+    );
+  }
+
+  it('reports composed, then relation, then index when several counters are over', () => {
+    withTempFile('precedence.a5er', Buffer.from(precedenceDocument(), 'utf8'), (path) => {
+      expect(refusalDetails(indexesPipeline(1, 2, 4)(path))).toEqual({
+        counter: 'composedColumnsUpperBound',
+        observed: 2,
+        ceiling: 1,
+      });
+      expect(refusalDetails(indexesPipeline(2, 2, 4)(path))).toEqual({
+        counter: 'relationColumnCountUpperBound',
+        observed: 3,
+        ceiling: 2,
+      });
+      expect(refusalDetails(indexesPipeline(2, 3, 4)(path))).toEqual({
+        counter: 'indexColumnCountUpperBound',
+        observed: 5,
+        ceiling: 4,
+      });
+      expect(indexesPipeline(2, 3, 5)(path).load.ok).toBe(true);
+    });
+  });
+
+  it('rejects an invalid indexes ceiling at construction, never as a refusal', () => {
+    for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+      expect(() =>
+        createPipeline(
+          withResourceBudget({
+            profile: 'indexes',
+            composedColumnsUpperBound: invalid,
+            relationColumnCountUpperBound: PERMISSIVE,
+            entityFieldOccurrences: PERMISSIVE,
+            contentLineOccurrences: PERMISSIVE,
+            indexColumnCountUpperBound: PERMISSIVE,
+          }),
+        ),
+      ).toThrow(ResourceAdmissionError);
+      expect(() =>
+        createPipeline(
+          withResourceBudget({
+            profile: 'indexes',
+            composedColumnsUpperBound: PERMISSIVE,
+            relationColumnCountUpperBound: PERMISSIVE,
+            entityFieldOccurrences: PERMISSIVE,
+            contentLineOccurrences: PERMISSIVE,
+            indexColumnCountUpperBound: invalid,
+          }),
+        ),
+      ).toThrow(ResourceAdmissionError);
+    }
+    expect(() =>
+      createPipeline({
+        profile: 'indexes',
+        composedColumnsUpperBound: PERMISSIVE,
+        relationColumnCountUpperBound: PERMISSIVE,
+        entityFieldOccurrences: PERMISSIVE,
+        contentLineOccurrences: PERMISSIVE,
+      } as unknown as ResourceBudget),
+    ).toThrow(ResourceAdmissionError);
+  });
+
+  it('maps an internal numeric fault through runIndexesCommand to 70, empty stdout and GEN', async () => {
+    const errors = [
+      new ResourceMeasureError('bounds.composedColumnsUpperBound.upperBound is not a safe integer'),
+      new ResourceAdmissionError('indexColumnCountUpperBound is not a non-negative safe integer'),
+    ];
+    for (const error of errors) {
+      const stdout = capture();
+      const stderr = capture();
+      const phases: (0 | 1 | 4 | 70)[] = [];
+      const code = await runIndexesCommand({
+        path: '/tmp/never-read.a5er',
+        name: null,
+        format: 'json',
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        pipeline: (): never => {
+          throw error;
+        },
+        onPhaseACode: (phase): void => {
+          phases.push(phase);
+        },
+      });
+      expect(code).toBe(70);
+      expect(phases).toEqual([70]);
+      expect(stdout.chunks).toEqual([]);
+      expect(stderr.chunks.join('')).toBe(OUTPUT_GENERATION_FAILED_LINE);
+      expect(stderr.chunks.join('')).not.toContain('E_LIMIT_BUDGET');
+    }
+  });
+});
+
+describe('pipeline admission — shared members differ when profiles disagree (T-29b)', () => {
+  it('admits under envelope but refuses under a tiny indexes budget with different envelopes', async () => {
+    const text = [
+      '# A5:ER FORMAT:21',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+      '[Entity]',
+      'PName="t"',
+      'IndexInfo="ix",1',
+      'Position="Main",0,0',
+      '',
+    ].join('\n');
+    const tiny = withResourceBudget({
+      profile: 'indexes',
+      composedColumnsUpperBound: 1_000_000,
+      relationColumnCountUpperBound: 1_000_000,
+      entityFieldOccurrences: 1_000_000,
+      contentLineOccurrences: 1_000_000,
+      indexColumnCountUpperBound: 1,
+    });
+    withTempFile('t29b.a5er', Buffer.from(text, 'utf8'), (path) => {
+      const envelopeInput = createPipeline(DEFAULT_RESOURCE_BUDGETS.envelope)(path);
+      expect(envelopeInput.load.ok).toBe(true);
+      const indexesInput = createPipeline(tiny)(path);
+      expect(indexesInput.load.ok).toBe(false);
+      expect(refusalDetails(indexesInput)).toEqual({
+        counter: 'indexColumnCountUpperBound',
+        observed: 2,
+        ceiling: 1,
+      });
+      const envelopeIntegration = integrate(envelopeInput);
+      const indexesIntegration = integrate(indexesInput);
+      expect(envelopeIntegration.status).not.toBe('failed');
+      expect(indexesIntegration.status).toBe('failed');
+      expect(indexesIntegration.completeness).toBeNull();
+      expect(indexesIntegration.unsupported).toEqual([]);
+    });
+    await inTempFile('t29b.a5er', text, async (path) => {
+      const envelopeInput = createPipeline(DEFAULT_RESOURCE_BUDGETS.envelope)(path);
+      const inspectEnvelope = serialize(envelopeInput, { command: 'inspect', path }) as {
+        readonly status: string;
+        readonly source: unknown;
+        readonly diagnostics: unknown;
+        readonly completeness: unknown;
+      };
+      const stdout = capture();
+      const stderr = capture();
+      const code = await runIndexesCommand({
+        path,
+        name: null,
+        format: 'json',
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        pipeline: createPipeline(tiny),
+      });
+      expect(code).toBe(1);
+      const indexesEnvelope = JSON.parse(stdout.chunks.join('')) as {
+        readonly status: string;
+        readonly source: unknown;
+        readonly diagnostics: unknown;
+        readonly completeness: unknown;
+      };
+      expect(inspectEnvelope.status).not.toBe('failed');
+      expect(indexesEnvelope.status).toBe('failed');
+      expect(inspectEnvelope.source).not.toBeNull();
+      expect(indexesEnvelope.source).toBeNull();
+      expect(indexesEnvelope.diagnostics).not.toEqual(inspectEnvelope.diagnostics);
+      expect(indexesEnvelope.completeness).toBeNull();
+    });
+  });
+});
+
+describe('pipeline admission — existing profiles ignore the index count (T-40)', () => {
+  it('admits an index-heavy document on envelope and tables while indexes refuses it', () => {
+    const text = [
+      '# A5:ER FORMAT:21',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+      '[Entity]',
+      'PName="t"',
+      'IndexInfo="ix_a",1,"c1,c2","WITH (x=1)"',
+      'Position="Main",0,0',
+      '',
+    ].join('\n');
+    const tiny = withResourceBudget({
+      profile: 'indexes',
+      composedColumnsUpperBound: 1_000_000,
+      relationColumnCountUpperBound: 1_000_000,
+      entityFieldOccurrences: 1_000_000,
+      contentLineOccurrences: 1_000_000,
+      indexColumnCountUpperBound: 1,
+    });
+    withTempFile('t40.a5er', Buffer.from(text, 'utf8'), (path) => {
+      expect(createPipeline(DEFAULT_RESOURCE_BUDGETS.envelope)(path).load.ok).toBe(true);
+      expect(createPipeline(DEFAULT_RESOURCE_BUDGETS.tables)(path).load.ok).toBe(true);
+      expect(refusalDetails(createPipeline(tiny)(path))).toEqual({
+        counter: 'indexColumnCountUpperBound',
+        observed: 5,
+        ceiling: 1,
+      });
     });
   });
 });

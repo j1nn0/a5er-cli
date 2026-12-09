@@ -39,6 +39,7 @@ import { describe, expect, it } from 'vitest';
 import type {
   Admission,
   EnvelopeResourceBudget,
+  IndexesResourceBudget,
   ResourceBudget,
   ResourceMeasure,
   TablesResourceBudget,
@@ -89,27 +90,53 @@ const TABLES_BUDGET: TablesResourceBudget = {
   entityFieldOccurrences: TABLES_ENTITY_FIELD_CEILING,
   contentLineOccurrences: TABLES_CONTENT_CEILING,
 };
+/**
+ * Test-local `indexes` ceilings: explicit positive safe integers, never a shipped default and
+ * never a `0`/negative sentinel (a sentinel cannot be constructed and a positive placeholder
+ * would be a real ceiling, so none exists outside these literals).
+ */
+const INDEXES_COMPOSED_CEILING = 1_000;
+const INDEXES_RELATION_COLUMN_CEILING = 2_000;
+const INDEXES_ENTITY_FIELD_CEILING = 3_000;
+const INDEXES_CONTENT_CEILING = 4_000;
+const INDEXES_COLUMN_CEILING = 5_000;
+
+/** Test-local `indexes` budget: the five `tables` members plus `indexColumnCountUpperBound`. */
+const INDEXES_BUDGET: IndexesResourceBudget = {
+  profile: 'indexes',
+  composedColumnsUpperBound: INDEXES_COMPOSED_CEILING,
+  relationColumnCountUpperBound: INDEXES_RELATION_COLUMN_CEILING,
+  entityFieldOccurrences: INDEXES_ENTITY_FIELD_CEILING,
+  contentLineOccurrences: INDEXES_CONTENT_CEILING,
+  indexColumnCountUpperBound: INDEXES_COLUMN_CEILING,
+};
 
 /**
  * A measurement carrying the figures admission reads and nothing else.
  *
  * `admit()` consults `counters.relationValueLengthSquares` (envelope only),
  * `bounds.composedColumnsUpperBound.upperBound` and `counters.relationColumnCountUpperBound`
- * (`tables` only); the other counters, the slot bound and the scan's `accounting` are not part of
- * the decision. Building the smallest record that answers those questions is what lets a boundary
- * sit at `Number.MAX_SAFE_INTEGER` without a document that large — the cast is the shortcut, not a
+ * (`tables` and `indexes`) plus `counters.indexColumnCountUpperBound` (`indexes` only); the other
+ * counters, the slot bound and the scan's `accounting` are not part of the decision. Building the
+ * smallest record that answers those questions is what lets a boundary sit at
+ * `Number.MAX_SAFE_INTEGER` without a document that large — the cast is the shortcut, not a
  * relaxation: `admit()` reads the same members.
  *
- * The relation-column count defaults to `0`, the value a document with no relation value has, so a
- * case about another figure does not have to state it.
+ * The relation- and index-column counts default to `0`, the value a document with no such value
+ * has, so a case about another figure does not have to state them.
  */
 function measureWith(
   relationValueLengthSquares: number,
   composedUpperBound: number,
   relationColumnCountUpperBound = 0,
+  indexColumnCountUpperBound = 0,
 ): ResourceMeasure {
   return {
-    counters: { relationValueLengthSquares, relationColumnCountUpperBound },
+    counters: {
+      relationValueLengthSquares,
+      relationColumnCountUpperBound,
+      indexColumnCountUpperBound,
+    },
     bounds: { composedColumnsUpperBound: { upperBound: composedUpperBound } },
     accounting: {},
   } as unknown as ResourceMeasure;
@@ -120,9 +147,14 @@ function frozenMeasure(
   relationValueLengthSquares: number,
   composedUpperBound: number,
   relationColumnCountUpperBound = 0,
+  indexColumnCountUpperBound = 0,
 ): ResourceMeasure {
   return Object.freeze({
-    counters: Object.freeze({ relationValueLengthSquares, relationColumnCountUpperBound }),
+    counters: Object.freeze({
+      relationValueLengthSquares,
+      relationColumnCountUpperBound,
+      indexColumnCountUpperBound,
+    }),
     bounds: Object.freeze({
       composedColumnsUpperBound: Object.freeze({ upperBound: composedUpperBound }),
     }),
@@ -136,9 +168,15 @@ function refusalOf(
   composedUpperBound: number,
   budget: ResourceBudget,
   relationColumnCountUpperBound = 0,
+  indexColumnCountUpperBound = 0,
 ): Admission {
   return admit(
-    measureWith(relationValueLengthSquares, composedUpperBound, relationColumnCountUpperBound),
+    measureWith(
+      relationValueLengthSquares,
+      composedUpperBound,
+      relationColumnCountUpperBound,
+      indexColumnCountUpperBound,
+    ),
     budget,
   );
 }
@@ -339,6 +377,326 @@ describe('admission — withResourceBudget', () => {
       entityFieldOccurrences: 20,
       contentLineOccurrences: 30,
     });
+  });
+});
+describe('admission — the indexes profile (dark)', () => {
+  it('accepts indexes with exactly its six members, as a fresh object', () => {
+    expect(Object.keys(INDEXES_BUDGET).sort()).toEqual(
+      [
+        'composedColumnsUpperBound',
+        'contentLineOccurrences',
+        'entityFieldOccurrences',
+        'indexColumnCountUpperBound',
+        'profile',
+        'relationColumnCountUpperBound',
+      ].sort(),
+    );
+    expect('relationValueLengthSquares' in INDEXES_BUDGET).toBe(false);
+
+    expect(withResourceBudget(INDEXES_BUDGET)).toEqual(INDEXES_BUDGET);
+    expect(withResourceBudget(INDEXES_BUDGET)).not.toBe(INDEXES_BUDGET);
+  });
+
+  it('stays dark: the shipped defaults carry no indexes member', () => {
+    expect('indexes' in DEFAULT_RESOURCE_BUDGETS).toBe(false);
+    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS).sort()).toEqual(['envelope', 'tables']);
+  });
+
+  it('accepts every profile this build applies, including indexes, and still rejects the bad ones', () => {
+    expect(withResourceBudget(INDEXES_BUDGET)).toEqual(INDEXES_BUDGET);
+    expect(withResourceBudget(ENVELOPE_BUDGET)).toEqual(ENVELOPE_BUDGET);
+    expect(withResourceBudget(TABLES_BUDGET)).toEqual(TABLES_BUDGET);
+
+    for (const profile of ['Envelope', 'TABLES', '', 'both', 0, null, undefined] as const) {
+      expect(() =>
+        withResourceBudget({ ...INDEXES_BUDGET, profile } as unknown as ResourceBudget),
+      ).toThrow('admission: the budget names a profile this build does not apply');
+    }
+  });
+
+  it('rejects an indexes budget with a missing member', () => {
+    for (const member of [
+      'composedColumnsUpperBound',
+      'relationColumnCountUpperBound',
+      'entityFieldOccurrences',
+      'contentLineOccurrences',
+      'indexColumnCountUpperBound',
+    ] as const) {
+      const { [member]: _dropped, ...rest } = INDEXES_BUDGET;
+      expect(() => withResourceBudget(rest as unknown as ResourceBudget), member).toThrow(
+        ResourceAdmissionError,
+      );
+    }
+  });
+
+  it('drops a member the indexes profile does not declare instead of carrying it into the decision', () => {
+    // A forged ΣL² ceiling on an indexes budget: 0 would be invalid if this profile had one, so the
+    // fact that the call does not throw is the proof that the member is never read.
+    const forged = {
+      ...INDEXES_BUDGET,
+      relationValueLengthSquares: 0,
+    } as unknown as ResourceBudget;
+
+    const applied = withResourceBudget(forged);
+
+    expect('relationValueLengthSquares' in applied).toBe(false);
+    expect(applied).toEqual(INDEXES_BUDGET);
+  });
+
+  it('drops an unknown extra member on the indexes profile', () => {
+    const forged = {
+      ...INDEXES_BUDGET,
+      typoMember: 1,
+    } as unknown as ResourceBudget;
+
+    expect(withResourceBudget(forged)).toEqual(INDEXES_BUDGET);
+  });
+
+  it('rejects an indexes ceiling that is not a positive safe integer', () => {
+    for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+      for (const member of [
+        'composedColumnsUpperBound',
+        'relationColumnCountUpperBound',
+        'entityFieldOccurrences',
+        'contentLineOccurrences',
+        'indexColumnCountUpperBound',
+      ] as const) {
+        expect(
+          () => withResourceBudget({ ...INDEXES_BUDGET, [member]: invalid }),
+          `${String(member)} = ${String(invalid)}`,
+        ).toThrow(ResourceAdmissionError);
+        expect(
+          () => admit(measureWith(1, 1), { ...INDEXES_BUDGET, [member]: invalid }),
+          `${String(member)} = ${String(invalid)}`,
+        ).toThrow(ResourceAdmissionError);
+      }
+    }
+  });
+
+  it('refuses a non-number indexes ceiling without comparing', () => {
+    for (const invalid of ['10', null, undefined, true, {}, []]) {
+      for (const member of [
+        'composedColumnsUpperBound',
+        'relationColumnCountUpperBound',
+        'entityFieldOccurrences',
+        'contentLineOccurrences',
+        'indexColumnCountUpperBound',
+      ] as const) {
+        expect(() =>
+          withResourceBudget({ ...INDEXES_BUDGET, [member]: invalid } as unknown as ResourceBudget),
+        ).toThrow(ResourceAdmissionError);
+      }
+    }
+  });
+
+  it('reports an indexes fault as a construction-time ResourceAdmissionError in fixed value-free text', () => {
+    let thrown: unknown = null;
+    try {
+      withResourceBudget({ ...INDEXES_BUDGET, indexColumnCountUpperBound: 0 });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(ResourceAdmissionError);
+    expect(thrown).not.toBeInstanceOf(TypeError);
+    expect((thrown as Error).name).toBe('ResourceAdmissionError');
+    expect((thrown as Error).message).toBe(
+      'admission: the indexColumnCountUpperBound ceiling is not a positive safe integer',
+    );
+    // The message carries no figure: a construction-time fault never becomes an `E_LIMIT_BUDGET`
+    // refusal, which is the only path that repeats an observed figure and its ceiling.
+    expect((thrown as Error).message).not.toMatch(/\d/);
+  });
+
+  it('throws for an unknown profile even when the shape carries indexes members', () => {
+    const budget = {
+      profile: 'Indexes',
+      composedColumnsUpperBound: 1,
+      relationColumnCountUpperBound: 1,
+      entityFieldOccurrences: 1,
+      contentLineOccurrences: 1,
+      indexColumnCountUpperBound: 1,
+    } as unknown as ResourceBudget;
+
+    expect(() => withResourceBudget(budget)).toThrow(
+      'admission: the budget names a profile this build does not apply',
+    );
+  });
+});
+describe('admission — the indexes post-scan gate', () => {
+  const PERMISSIVE = 1_000_000;
+  const indexesWith = (indexCeiling: number): IndexesResourceBudget => ({
+    profile: 'indexes',
+    composedColumnsUpperBound: PERMISSIVE,
+    relationColumnCountUpperBound: PERMISSIVE,
+    entityFieldOccurrences: PERMISSIVE,
+    contentLineOccurrences: PERMISSIVE,
+    indexColumnCountUpperBound: indexCeiling,
+  });
+
+  it('admits 0 and exactly at the ceiling', () => {
+    expect(admit(measureWith(0, 0, 0, 0), indexesWith(1))).toEqual({ admitted: true });
+    expect(admit(measureWith(0, 0, 0, 1), indexesWith(1))).toEqual({ admitted: true });
+  });
+
+  it('refuses observed greater than 1 at ceiling observed-minus-1 and admits at ceiling observed', () => {
+    for (const observed of [2, 3, 5, 12]) {
+      expect(admit(measureWith(0, 0, 0, observed), indexesWith(observed - 1))).toEqual({
+        admitted: false,
+        counter: 'indexColumnCountUpperBound',
+        observed,
+        ceiling: observed - 1,
+      });
+      expect(admit(measureWith(0, 0, 0, observed), indexesWith(observed))).toEqual({
+        admitted: true,
+      });
+    }
+  });
+
+  it('states the index boundary in both directions', () => {
+    const S = 1_000;
+    for (const observed of [S - 1, S]) {
+      expect(admit(measureWith(0, 0, 0, observed), indexesWith(S)), String(observed)).toEqual({
+        admitted: true,
+      });
+    }
+    expect(admit(measureWith(0, 0, 0, S + 1), indexesWith(S))).toEqual({
+      admitted: false,
+      counter: 'indexColumnCountUpperBound',
+      observed: S + 1,
+      ceiling: S,
+    });
+    expect(admit(measureWith(0, 0, 0, S), indexesWith(S - 1))).toEqual({
+      admitted: false,
+      counter: 'indexColumnCountUpperBound',
+      observed: S,
+      ceiling: S - 1,
+    });
+  });
+
+  it('decides composed, then relation, then index', () => {
+    const overComposed = {
+      admitted: false,
+      counter: 'composedColumnsUpperBound',
+      observed: INDEXES_COMPOSED_CEILING + 1,
+      ceiling: INDEXES_COMPOSED_CEILING,
+    };
+    const overRelation = {
+      admitted: false,
+      counter: 'relationColumnCountUpperBound',
+      observed: INDEXES_RELATION_COLUMN_CEILING + 1,
+      ceiling: INDEXES_RELATION_COLUMN_CEILING,
+    };
+    const overIndex = {
+      admitted: false,
+      counter: 'indexColumnCountUpperBound',
+      observed: INDEXES_COLUMN_CEILING + 1,
+      ceiling: INDEXES_COLUMN_CEILING,
+    };
+
+    expect(
+      refusalOf(
+        0,
+        INDEXES_COMPOSED_CEILING + 1,
+        INDEXES_BUDGET,
+        INDEXES_RELATION_COLUMN_CEILING + 1,
+        INDEXES_COLUMN_CEILING + 1,
+      ),
+    ).toEqual(overComposed);
+    expect(
+      refusalOf(
+        0,
+        INDEXES_COMPOSED_CEILING + 1,
+        INDEXES_BUDGET,
+        INDEXES_RELATION_COLUMN_CEILING + 1,
+        INDEXES_COLUMN_CEILING,
+      ),
+    ).toEqual(overComposed);
+    expect(
+      refusalOf(
+        0,
+        INDEXES_COMPOSED_CEILING,
+        INDEXES_BUDGET,
+        INDEXES_RELATION_COLUMN_CEILING + 1,
+        INDEXES_COLUMN_CEILING + 1,
+      ),
+    ).toEqual(overRelation);
+    expect(
+      refusalOf(
+        0,
+        INDEXES_COMPOSED_CEILING,
+        INDEXES_BUDGET,
+        INDEXES_RELATION_COLUMN_CEILING,
+        INDEXES_COLUMN_CEILING + 1,
+      ),
+    ).toEqual(overIndex);
+    expect(
+      refusalOf(
+        0,
+        INDEXES_COMPOSED_CEILING,
+        INDEXES_BUDGET,
+        INDEXES_RELATION_COLUMN_CEILING,
+        INDEXES_COLUMN_CEILING,
+      ),
+    ).toEqual({ admitted: true });
+  });
+
+  it('proves all three indexes observations before the first comparison', () => {
+    expect(() => refusalOf(0, INDEXES_COMPOSED_CEILING + 1, INDEXES_BUDGET, Number.NaN, 0)).toThrow(
+      'admission: relationColumnCountUpperBound is not a non-negative safe integer',
+    );
+    expect(() => refusalOf(0, INDEXES_COMPOSED_CEILING + 1, INDEXES_BUDGET, 0, Number.NaN)).toThrow(
+      'admission: indexColumnCountUpperBound is not a non-negative safe integer',
+    );
+    expect(() =>
+      refusalOf(
+        0,
+        INDEXES_COMPOSED_CEILING,
+        INDEXES_BUDGET,
+        INDEXES_RELATION_COLUMN_CEILING + 1,
+        Number.NaN,
+      ),
+    ).toThrow('admission: indexColumnCountUpperBound is not a non-negative safe integer');
+  });
+
+  it('never reads squares on indexes, and never reads the index count on envelope or tables', () => {
+    expect(admit(measureWith(Number.NaN, 0, 0, 0), INDEXES_BUDGET)).toEqual({ admitted: true });
+    expect(admit(measureWith(0, 0, 0, Number.NaN), ENVELOPE_BUDGET)).toEqual({ admitted: true });
+    expect(admit(measureWith(0, 0, 0, Number.NaN), TABLES_BUDGET)).toEqual({ admitted: true });
+    expect(admit(measureWith(0, 0, Number.NaN, 0), ENVELOPE_BUDGET)).toEqual({ admitted: true });
+  });
+
+  it('rejects an invalid index observation without refusing', () => {
+    for (const invalid of [
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      2 ** 53,
+    ]) {
+      expect(() => admit(measureWith(0, 0, 0, invalid), INDEXES_BUDGET), String(invalid)).toThrow(
+        ResourceAdmissionError,
+      );
+    }
+    for (const invalid of ['10', null, undefined, true, {}, []]) {
+      const measurement = {
+        counters: {
+          relationValueLengthSquares: 0,
+          relationColumnCountUpperBound: 0,
+          indexColumnCountUpperBound: invalid,
+        },
+        bounds: { composedColumnsUpperBound: { upperBound: 0 } },
+        accounting: {},
+      } as unknown as ResourceMeasure;
+      expect(() => admit(measurement, INDEXES_BUDGET)).toThrow(ResourceAdmissionError);
+    }
+    const missing = {
+      counters: { relationValueLengthSquares: 0, relationColumnCountUpperBound: 0 },
+      bounds: { composedColumnsUpperBound: { upperBound: 0 } },
+      accounting: {},
+    } as unknown as ResourceMeasure;
+    expect(() => admit(missing, INDEXES_BUDGET)).toThrow(ResourceAdmissionError);
   });
 });
 describe('admission — the profile is a runtime value, not only a type', () => {

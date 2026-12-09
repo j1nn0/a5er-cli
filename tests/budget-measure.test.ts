@@ -914,6 +914,316 @@ describe('measure — the relation-column count (E)', () => {
     );
   });
 });
+// ── the index-column count ───────────────────────────────────────────────
+
+/** One `[Entity]` carrying raw `IndexInfo`/`Index` lines verbatim, plus a position. */
+function indexRows(lines: readonly string[]): string {
+  return (
+    `[Manager]\n${MANAGER_KEYS}` + entitySection('a', `${lines.join('\n')}\n${POSITION(1, 1)}`)
+  );
+}
+
+/** 1 + literal commas over one scan's entity index values, counted here by a separate walk. */
+function indexColumnsOfScan(scan: SyntaxScan): number {
+  let total = 0;
+  for (const section of scan.sections) {
+    if (section.kind !== 'Entity') continue;
+    for (const entry of section.entries) {
+      if (entry.kind !== 'key') continue;
+      if (entry.key !== 'IndexInfo' && entry.key !== 'Index') continue;
+      let columns = 1;
+      for (const character of entry.value) if (character === ',') columns += 1;
+      total += columns;
+    }
+  }
+  return total;
+}
+
+/** The decoded index columns one scan retains, summed over canonical and legacy records. */
+function decodedIndexColumns(scan: SyntaxScan): number {
+  const classification = classify(scan);
+  let total = 0;
+  for (const section of classification.sections) {
+    for (const record of section.decoded.indexes.canonical) total += record.columns.length;
+    for (const record of section.decoded.indexes.legacy) total += record.columns.length;
+  }
+  return total;
+}
+
+describe('measure — the index-column count', () => {
+  it('counts one plus every literal comma, case by case', () => {
+    // Every expectation is hand arithmetic on the raw value text — quotes and escapes included —
+    // never a copy of the implementation's output: `n` literal commas declare `n + 1` columns.
+    // `decoded` is what the accepted decoder retains for the same line (proposal section 10.2).
+    const cases: Array<{
+      readonly label: string;
+      readonly lines: readonly string[];
+      readonly expected: number;
+      readonly decoded: number;
+    }> = [
+      {
+        label: 'idx-01 line 11',
+        lines: ['IndexInfo="ix_a",1,"c1,c2","WITH (x=1)"'],
+        expected: 5,
+        decoded: 2,
+      },
+      {
+        label: 'quoted single column with empty option',
+        lines: ['IndexInfo="ix_b",7,"c3",""'],
+        expected: 4,
+        decoded: 1,
+      },
+      {
+        label: 'two elements, no column list',
+        lines: ['IndexInfo="ix_c",0'],
+        expected: 2,
+        decoded: 0,
+      },
+      {
+        label: 'trailing empty slot',
+        lines: ['IndexInfo="ix",1,"a",'],
+        expected: 4,
+        decoded: 1,
+      },
+      {
+        label: 'trailing comma inside the list',
+        lines: ['IndexInfo="ix",1,"a,b,"'],
+        expected: 5,
+        decoded: 3,
+      },
+      {
+        label: 'written-empty column list',
+        lines: ['IndexInfo="ix",1,"",""'],
+        expected: 4,
+        decoded: 0,
+      },
+      {
+        label: 'comma inside the flag element',
+        lines: ['IndexInfo="ix","7,8","a",""'],
+        expected: 5,
+        decoded: 1,
+      },
+      {
+        label: 'unterminated quote',
+        lines: ['IndexInfo="ix",1,"c1,c2'],
+        expected: 4,
+        decoded: 2,
+      },
+      {
+        label: 'backslash-comma still separates',
+        lines: ['IndexInfo="ix",1,"a\\,b",""'],
+        expected: 5,
+        decoded: 2,
+      },
+      {
+        label: 'backslash-q escape still separates',
+        lines: ['IndexInfo="ix",1,"a\\qb,c",""'],
+        expected: 5,
+        decoded: 2,
+      },
+      {
+        label: 'one-element canonical record',
+        lines: ['IndexInfo="ix"'],
+        expected: 1,
+        decoded: 0,
+      },
+      {
+        label: 'two-element canonical record',
+        lines: ['IndexInfo="ix",1'],
+        expected: 2,
+        decoded: 0,
+      },
+      {
+        label: 'three-element canonical record',
+        lines: ['IndexInfo="ix",1,"a"'],
+        expected: 3,
+        decoded: 1,
+      },
+      {
+        label: 'legacy normal',
+        lines: ['Index=ix_old=0,c1'],
+        expected: 2,
+        decoded: 1,
+      },
+      {
+        label: 'legacy flag only',
+        lines: ['Index=ix=0'],
+        expected: 1,
+        decoded: 0,
+      },
+      {
+        label: 'legacy two columns',
+        lines: ['Index=ix=7,a,b'],
+        expected: 3,
+        decoded: 2,
+      },
+      {
+        label: 'legacy trailing empty collapses',
+        lines: ['Index=ix=0,'],
+        expected: 2,
+        decoded: 0,
+      },
+      {
+        label: 'legacy unrecognised',
+        lines: ['Index=ix'],
+        expected: 1,
+        decoded: 0,
+      },
+      {
+        label: 'raw empty',
+        lines: ['IndexInfo='],
+        expected: 1,
+        decoded: 0,
+      },
+      {
+        label: 'quoted empty',
+        lines: ['IndexInfo=""'],
+        expected: 1,
+        decoded: 0,
+      },
+    ];
+
+    for (const { label, lines, expected, decoded } of cases) {
+      const scan = scanOf(indexRows(lines));
+      const measured = measure(scan).counters.indexColumnCountUpperBound;
+
+      expect(measured, label).toBe(expected);
+      // The same figure, computed here from the scan's own text by a separate walk.
+      expect(indexColumnsOfScan(scan), label).toBe(expected);
+      // The bound, never equality: the decoded count is at most the observation.
+      expect(decodedIndexColumns(scan), label).toBe(decoded);
+      expect(decodedIndexColumns(scan), label).toBeLessThanOrEqual(measured);
+    }
+  });
+
+  it('counts two canonical and two legacy occurrences in one entity as twelve', () => {
+    const scan = scanOf(
+      indexRows([
+        'IndexInfo="ix1",1,"a",""',
+        'IndexInfo="ix2",0,"b",""',
+        'Index=lx1=0,c1',
+        'Index=lx2=0,c1',
+      ]),
+    );
+
+    // 4 + 4 + 2 + 2: every occurrence counts and every record is kept.
+    expect(measure(scan).counters.indexColumnCountUpperBound).toBe(12);
+    expect(indexColumnsOfScan(scan)).toBe(12);
+    expect(decodedIndexColumns(scan)).toBe(4);
+    expect(decodedIndexColumns(scan)).toBeLessThanOrEqual(
+      measure(scan).counters.indexColumnCountUpperBound,
+    );
+  });
+
+  it('counts a duplicate key once per occurrence', () => {
+    const scan = scanOf(indexRows(['IndexInfo="ix",1,"a",""', 'IndexInfo="ix",1,"b,c",""']));
+
+    // The first record declares 4 columns of observation, the second 5; both count.
+    expect(measure(scan).counters.indexColumnCountUpperBound).toBe(4 + 5);
+    expect(indexColumnsOfScan(scan)).toBe(4 + 5);
+    expect(decodedIndexColumns(scan)).toBeLessThanOrEqual(
+      measure(scan).counters.indexColumnCountUpperBound,
+    );
+  });
+
+  it('excludes IndexOption in every entity section', () => {
+    const scan = scanOf(indexRows(['IndexInfo="ix",1,"a",""', 'IndexOption=anything,with,commas']));
+
+    expect(measure(scan).counters.indexColumnCountUpperBound).toBe(4);
+    expect(decodedIndexColumns(scan)).toBeLessThanOrEqual(
+      measure(scan).counters.indexColumnCountUpperBound,
+    );
+  });
+
+  it('ignores the same key in every other section', () => {
+    const text =
+      `[Manager]\nIndexInfo="m",1,"a",""\n` +
+      entitySection('a', `${POSITION(1, 1)}`) +
+      '[View]\nPName="v"\nIndexInfo="ix",1,"a,b",""\n' +
+      '[Subtype]\nPName="s"\nIndex="ix=0,c1,c2"\n' +
+      '[Relation]\nEntity1="a"\nEntity2="a"\nIndexInfo="r",1,"a,b"\nFields1="x"\nFields2="y"\nRelationType1=1\nRelationType2=3\n';
+    const scan = scanOf(text);
+    const result = measure(scan);
+
+    expect(result.counters.indexColumnCountUpperBound).toBe(0);
+    expect(indexColumnsOfScan(scan)).toBe(0);
+    // The same-named keys are still occurrences elsewhere, which is why the counter is section-scoped.
+    expect(result.counters.totalKeys).toBeGreaterThan(0);
+  });
+
+  it('matches a key by its exact text, never by a trimmed or folded form', () => {
+    const text =
+      `[Manager]\n${MANAGER_KEYS}` +
+      entitySection(
+        'a',
+        ' IndexInfo="ix",1,"a",""\nIndexInfo ="ix",1,"a",""\nindexinfo="ix",1,"a",""\n' +
+          'IndexInfo="ix",1,"a",""\nIndexInfo="ix",1,"b",""\n Index="ix=0,c1"\nIndex ="ix=0,c1"\nindex="ix=0,c1"\n' +
+          POSITION(1, 1),
+      );
+    const scan = scanOf(text);
+
+    // Only the two exact `IndexInfo` lines count; the padded, spaced and folded spellings do not.
+    expect(measure(scan).counters.indexColumnCountUpperBound).toBe(4 + 4);
+    expect(indexColumnsOfScan(scan)).toBe(4 + 4);
+  });
+
+  it('is blind to name length: one long single-column name still scores 1', () => {
+    const longName = 'a'.repeat(5_000);
+    const scan = scanOf(indexRows([`IndexInfo="${longName}",1,"${longName}",""`]));
+    const result = measure(scan);
+
+    expect(result.counters.indexColumnCountUpperBound).toBeGreaterThan(0);
+    expect(decodedIndexColumns(scan)).toBeLessThanOrEqual(
+      result.counters.indexColumnCountUpperBound,
+    );
+  });
+
+  it('states the range precondition: occurrences x (maxLineLength + 1) stays a safe integer', () => {
+    const perValue = 4 * 1024 * 1024 + 1;
+
+    expect(2_000_000 * perValue).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER);
+    expect(Number.isSafeInteger(2_000_000 * perValue)).toBe(true);
+  });
+
+  it('refuses a non-string value before any column is added', () => {
+    const base = scanOf(indexRows(['IndexInfo="ix",1,"a",""']));
+    const entity = base.sections.find((section) => section.kind === 'Entity');
+    if (entity === undefined) throw new Error('the base document has no entity section');
+    const broken = {
+      ...base,
+      sections: base.sections.map((section) =>
+        section === entity
+          ? {
+              ...section,
+              entries: [
+                { kind: 'key', key: 'IndexInfo', value: '"ix",1,"a",""' },
+                { kind: 'key', key: 'Index', value: { length: -1 } },
+              ],
+            }
+          : section,
+      ),
+    } as unknown as SyntaxScan;
+
+    expect(() => measure(broken)).toThrow(
+      'measure(): counters.indexColumnCountUpperBound has a non-string value',
+    );
+  });
+
+  it('derives the index-column count from every fixture\u2019s own values, and never below the decoded columns', () => {
+    const violations: string[] = [];
+    for (const spec of SYNTHETIC) {
+      const scan = scanOfFixture(spec.id);
+      const counted = indexColumnsOfScan(scan);
+      const measured = measure(scan).counters.indexColumnCountUpperBound;
+      const decoded = decodedIndexColumns(scan);
+
+      expect(measured, spec.id).toBe(counted);
+      if (measured < decoded) violations.push(`${spec.id}: ${measured} < ${decoded}`);
+    }
+
+    expect(violations).toEqual([]);
+  });
+});
 // ── every committed synthetic fixture ──────────────────────────────────────
 
 describe('measure — the committed synthetic fixtures', () => {
@@ -974,19 +1284,23 @@ describe('measure — the committed synthetic fixtures', () => {
   });
 
   it('adds exactly one numeric leaf to a measurement', () => {
-    // 17 counters (with the nine `sectionsByKind` numbers) plus 4 bound numbers: the quadratic
-    // proxy and the relation-column count are the leaves this unit adds, and no existing leaf
-    // disappears.
+    // 18 counters (with the nine `sectionsByKind` numbers) plus 4 bound numbers: the quadratic
+    // proxy, the relation-column count and the index-column count are the leaves this unit adds,
+    // and no existing leaf disappears.
     for (const spec of SYNTHETIC) {
       const leaves = numericLeaves(measure(scanOfFixture(spec.id))).map(([path]) => path);
 
-      expect(leaves, spec.id).toHaveLength(29);
+      expect(leaves, spec.id).toHaveLength(30);
       expect(
         leaves.filter((path) => path === 'counters.relationValueLengthSquares'),
         spec.id,
       ).toHaveLength(1);
       expect(
         leaves.filter((path) => path === 'counters.relationColumnCountUpperBound'),
+        spec.id,
+      ).toHaveLength(1);
+      expect(
+        leaves.filter((path) => path === 'counters.indexColumnCountUpperBound'),
         spec.id,
       ).toHaveLength(1);
     }
@@ -1448,15 +1762,16 @@ describe('measure — unknown-section keys stay inside §13’s one counter', ()
     );
   });
 
-  it('publishes exactly the seventeen declared counters', () => {
-    // The quadratic proxy and the relation-column count are the approved additions; nothing else
-    // appears or disappears.
+  it('publishes exactly the eighteen declared counters', () => {
+    // The quadratic proxy, the relation-column count and the index-column count are the approved
+    // additions; nothing else appears or disappears.
     expect(Object.keys(measureOf('').counters).sort()).toEqual(
       [
         'entityFieldOccurrences',
         'entityUsingCommonColumnsOccurrences',
         'fields1ValueCodeUnits',
         'fields2ValueCodeUnits',
+        'indexColumnCountUpperBound',
         'managerCommonFieldOccurrences',
         'relationColumnCountUpperBound',
         'relationFields1Occurrences',

@@ -25,6 +25,7 @@ export type {
   BudgetCounter,
   BudgetProfile,
   EnvelopeResourceBudget,
+  IndexesResourceBudget,
   ResourceBudget,
   TablesResourceBudget,
 } from './admission.js';
