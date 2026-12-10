@@ -90,7 +90,7 @@ Semantic Validation
 CLI Commands / Output
    │  §11,§12 (and `docs/proposals/human-cli.md` §3.7 for `tables`)
    ▼
-stdout: one JSON envelope (inspect, validate) or a listing (tables, columns, relations: text or one JSON envelope)
+stdout: one JSON envelope (inspect, validate) or a listing (tables, columns, relations, indexes: text or one JSON envelope)
 stderr: human-readable diagnostics, as one line per fatal/error finding
 ```
 
@@ -104,7 +104,7 @@ Stage contracts — what each stage may and may not do:
 | Structured representation | Expose spans, raw text, ordered entries | Enforce uniqueness, resolve references, drop anything |
 | Resolve | Compute PK, effective columns, page/domain lookup, index interpretation | Modify the AST, invent facts for unconfirmed items |
 | Validate | Emit diagnostics with severities and spans | Re-parse, repair, or rewrite the file |
-| Output | Serialize one envelope (or, for `tables`, stream the listing), exit with a defined code | Print JSON and prose on the same stream |
+| Output | Serialize one envelope (or, for a listing command, stream the listing), exit with a defined code | Print JSON and prose on the same stream |
 
 The syntax/semantics boundary is deliberate and hard: **`parse` cannot fail for semantic
 reasons, and `validate` never re-parses.** A file with a dangling relation still parses
@@ -243,7 +243,7 @@ export interface SchemaObject {
   comment: Value<string | null>              // EscapedString (K4)
   positions: Value<PositionValue>[]          // one per page (P11)
   fields: ResolvedColumn[]                   // [Entity] only
-  indexes: ResolvedIndex[]                   // origin 'declared' | 'legacy' (P8)
+  indexes: DecodedIndexes                   // three spellings + the profile's primarySource (P8, U7)
   effectiveColumns: EffectiveColumns         // fields + applicable CommonField (P12)
   attributes: ResolvedAttribute[]            // every other key, typed and dispositioned
   span: Span
@@ -309,19 +309,57 @@ export interface ColorToken {
   channelOrder: 'AABBGGRR' | 'AARRGGBB' | 'BBGGRR' | 'assumed'
 }
 
-export interface ResolvedIndex {
+export interface DecodedIndexInfo {        // canonical `IndexInfo`: the documented spelling
   name: Value<string>
-  uniqueness: Value<'non-unique' | 'unique' | 'unique-constraint'>   // flags 0/1/2
-  columns: Value<string[]>     // split from one quoted element, order preserved
-  option: Value<string | null>
-  origin: 'declared' | 'legacy' // 'legacy' always carries a diagnostic (D5, L6)
+  uniqueness: Value<'non-unique' | 'unique' | 'unique-constraint'> | null   // flags 0/1/2
+  uniquenessToken: string | null           // the declared flag text behind a `null`
+  columns: Value<string>[]                 // split from ONE quoted element, order preserved
+  option: Value<string>                    // DDL text, verbatim, never parsed
+  elementsSeen: number                     // the documented shape has 4; no diagnostic either way
+  raw: string
   span: Span
+  role: 'primary' | 'compatibility'        // the profile's label for the canonical spelling
+}
+
+export interface DecodedLegacyIndex {      // legacy `Index`: observed, not documented (U7)
+  shape: 'observed' | 'unrecognised'       // `unrecognised` claims only `payload`
+  name: Value<string> | null
+  uniqueness: Value<'non-unique' | 'unique' | 'unique-constraint'> | null
+  columns: Value<string>[]
+  payload: Value<string>                   // exactly as written, always present
+  raw: string
+  span: Span
+  role: 'primary' | 'compatibility'
+}
+
+export interface DecodedIndexOption {      // legacy `IndexOption`: payload undocumented (U7)
+  shape: 'undocumented'
+  payload: Value<string>
+  raw: string
+  span: Span
+  role: 'primary' | 'compatibility'
+}
+
+export interface DecodedIndexes {
+  canonical: DecodedIndexInfo[]            // decoded in every profile, never filtered by role
+  legacy: DecodedLegacyIndex[]
+  legacyOptions: DecodedIndexOption[]
+  primarySource: 'canonical' | 'legacy'    // the profile's preference, not a claim about the file
 }
 ```
 
 `DataTypeRef` classifies the token as `type`, `user-domain` or `system-domain` (the 10 `@…`
 names) **without resolving it to a SQL type** (P12). That is a resolver decision, not a decoder
 one, and it preserves what the file says.
+
+The index record is three spellings and one label, never a merge. `canonical`, `legacy` and
+`legacyOptions` keep the file's order within their own kind, each record carries the `role` the
+profile gives its spelling, and `primarySource` states which spelling the profile prefers. It is the
+*profile's* preference and not a statement about the file: a `FORMAT:21` document that declares only
+a legacy `Index` still reports `primarySource: 'canonical'`, and the validator — not this type — is
+what reports that its only index data is legacy (`V_INDEX_LEGACY_ONLY`). Each decoded value keeps its
+`raw` text beside its interpreted value, and a record with fewer or more than the documented four
+elements is counted rather than repaired.
 
 ### 4.8 What "lossless" covers
 
@@ -412,12 +450,12 @@ Policy, and its reasoning:
 
 | Situation | Behaviour | Because |
 |---|---|---|
-| `FORMAT:21` | Canonical decoders. Legacy `Index` still decoded if present, marked `legacy`, warned | D5, L6: a real 2.21 file may carry compat keys |
+| `FORMAT:21` | Canonical decoders. Legacy `Index` still decoded if present, marked `compatibility`, warned | D5, L6: a real 2.21 file may carry compat keys |
 | `FORMAT:19` / `< 21` | Legacy decoders active; canonical keys still accepted | F2: 2.20 wrote `Index`, not `IndexInfo` |
 | `FORMAT:20` | Treated as `< 21` (legacy decoders on), warning `S_HEADER_UNKNOWN_FORMAT` | K2: the number is a hole; being permissive loses nothing and dropping indexes loses data |
 | No header | `declared: null`, `known: false`, **both** canonical and legacy decoders active, warning | U1: no evidence either way; D2: never hard-fail |
 | `FORMAT:99` | As absent, warning | U1 |
-| Legacy `Index` under `FORMAT:21` and no `IndexInfo` | Decoded, `origin: 'legacy'`, warning `V_INDEX_LEGACY_ONLY` | D5, L6 — never silently empty `indexes` |
+| Legacy `Index` under `FORMAT:21` and no `IndexInfo` | Decoded with `role: 'compatibility'`, warning `V_INDEX_LEGACY_ONLY` | D5, L6 — never silently empty `indexes` |
 
 The gate decides **interpretation**, never **acceptance**. Every key, in every profile, is
 preserved; the profile only changes what the decoder is allowed to conclude. A file whose keys
@@ -648,10 +686,14 @@ never two objects.
   a duplicate the format forbids; both are kept and references to them are reported as ambiguous,
   because there is no diagnostic code for a duplicate page name in §11 and inventing one is not this
   stage's decision. Geometry — coordinates, sizes, routing — is not read (P11 "not planned").
-- **Indexes** come from `IndexInfo` (`origin: 'declared'`). Legacy `Index`/`IndexOption` are
-  decoded under the F2 gate with `origin: 'legacy'` and a diagnostic whenever they are the only
-  index evidence (D5, L6, U7). A legacy payload whose shape does not match the observed
-  `name=flag,cols` pattern is preserved raw and flagged, never guessed (U7).
+- **Indexes** are decoded in all three spellings, each labelled with the role the profile gives it:
+  the canonical `IndexInfo` (`role: 'primary'` under `FORMAT:21`) and the observed legacy
+  `Index`/`IndexOption` (`role: 'compatibility'` there), with `primarySource` naming the spelling the
+  profile prefers (§6). Legacy records carry a `V_INDEX_LEGACY_ONLY` diagnostic whenever they are the
+  only index evidence (D5, L6, U7); an `IndexOption` alone is not that case. No record is merged,
+  de-duplicated or reordered — `a5er indexes` and `inspect` publish the same decoding. A legacy
+  payload whose shape does not match the observed `name=flag,cols` pattern is preserved raw and
+  flagged, never guessed (U7).
 - **Relations** carry parent/child physical names, column lists, cardinality and IDEF1X
   strings. Endpoints resolve against `[Entity]` `PName` only: a `[View]` declares no columns and
   `[Subtype]` membership is undocumented (K11, F7), so either would be an unverifiable endpoint and
@@ -844,43 +886,53 @@ already held 594 MiB at the end of it (§10.3). What the two figures count, exac
   blank lines are §7.4's non-data and are excluded; every other physical line is counted, including
   unknown keys and malformed lines.
 
-**The post-scan gate (U5-ADMIT1) then decides what only the scan can see.** Three figures, each
+**The post-scan gate (U5-ADMIT1) then decides what only the scan can see.** Four figures, each
 for a cost the scan reveals: the relation stage turns one `Fields1`/`Fields2` value into a column
 list whose work grows with the value's length and whose retained columns the `tables` projection
 writes a diagnostic for when their endpoint does not resolve; common columns give every entity that
 adopts them the document's whole `CommonField` list, so that work grows with `[Entity]` sections ×
-declarations. `relationValueLengthSquares` therefore targets the relation stage's quadratic
-amplification, `relationColumnCountUpperBound` the columns it retains (one plus every literal comma
-in the raw value text — an upper bound, since a duplicate occurrence and an omitted trailing element
-only over-count), and `composedColumnsUpperBound` the entity × common-column composition — three
-proxies for downstream work, not a measurement of memory (§10.3).
+declarations; and the `indexes` projection retains the columns every declared index record names.
+`relationValueLengthSquares` therefore targets the relation stage's quadratic amplification,
+`relationColumnCountUpperBound` the columns it retains (one plus every literal comma in the raw value
+text — an upper bound, since a duplicate occurrence and an omitted trailing element only over-count),
+`composedColumnsUpperBound` the entity × common-column composition, and
+`indexColumnCountUpperBound` the columns the index records name (one plus every literal comma in a
+raw `IndexInfo`/`Index` value inside an `[Entity]` section — again an upper bound, which also counts
+commas that fall inside names or option text) — four proxies for downstream work, not a measurement
+of memory (§10.3).
 
 | Counter | Gate | How it is measured (§13) | Profiles |
 |---|---|---|---|
-| `entityFieldOccurrences` | pre-scan | `Field=` lines inside `[Entity]` sections, key text as written | `inspect`, `validate`, `tables` |
-| `contentLineOccurrences` | pre-scan | section headers + `key=value` lines + raw lines; comments and blanks excluded | `inspect`, `validate`, `tables` |
-| `relationValueLengthSquares` | post-scan | Σ`L²` over every `Fields1`/`Fields2` value in a relation section, `L` the raw value's UTF-16 code-unit length — quoting and escapes included, the same unit as `String.length` | `inspect`, `validate` |
-| `composedColumnsUpperBound` | post-scan | `[Entity]` section count × `CommonField=` line count — an upper bound, since a declaration that fails to decode can only shrink the real count | `inspect`, `validate`, `tables` |
-| `relationColumnCountUpperBound` | post-scan | Σ over every `Fields1`/`Fields2` value in a relation section of 1 + the number of literal commas in the raw value text — an upper bound on the columns the relation stage retains | `tables` |
+| `entityFieldOccurrences` | pre-scan | `Field=` lines inside `[Entity]` sections, key text as written | `envelope`, `tables`, `indexes` |
+| `contentLineOccurrences` | pre-scan | section headers + `key=value` lines + raw lines; comments and blanks excluded | `envelope`, `tables`, `indexes` |
+| `relationValueLengthSquares` | post-scan | Σ`L²` over every `Fields1`/`Fields2` value in a relation section, `L` the raw value's UTF-16 code-unit length — quoting and escapes included, the same unit as `String.length` | `envelope` |
+| `composedColumnsUpperBound` | post-scan | `[Entity]` section count × `CommonField=` line count — an upper bound, since a declaration that fails to decode can only shrink the real count | `envelope`, `tables`, `indexes` |
+| `relationColumnCountUpperBound` | post-scan | Σ over every `Fields1`/`Fields2` value in a relation section of 1 + the number of literal commas in the raw value text — an upper bound on the columns the relation stage retains | `tables`, `indexes` |
+| `indexColumnCountUpperBound` | post-scan | Σ over every raw `IndexInfo`/`Index` value in an `[Entity]` section of 1 + the number of literal commas in the raw value text — an upper bound on the index columns the `indexes` projection retains; `IndexOption` is never counted | `indexes` |
 
-**Two profiles, and the absence of Σ`L²` for `tables` is structural.** `tables` renders a projection
-of the same record and holds no relation text, so it has no Σ`L²` ceiling at all: the member does not
-exist on its budget type, rather than being set to a value large enough to never fire. `inspect` and
-`validate` build one envelope string from all four stages and cap all four figures they read.
-`tables` caps the composed bound, the retained relation-column count and both pre-scan figures,
-because the scan the pre-scan gate protects runs for `tables` too — and it pays for the relation
-columns it retains, one diagnostic per unresolved one.
+**Three profiles, and the absence of Σ`L²` from two of them is structural.** `tables` renders a
+projection of the same record and holds no relation text, so it has no Σ`L²` ceiling at all: the
+member does not exist on its budget type, rather than being set to a value large enough to never
+fire. `indexes` is in the same position — its document carries no relation text either — and it adds
+a fifth figure of its own, the index-column count. `inspect` and `validate` build one envelope string
+from all four stages and cap all four figures they read. `tables` caps the composed bound, the
+retained relation-column count and both pre-scan figures, because the scan the pre-scan gate protects
+runs for `tables` too — and it pays for the relation columns it retains, one diagnostic per
+unresolved one. `indexes` caps the same composed bound and both pre-scan figures plus the retained
+relation-column count — the `tables` values, not values of its own — and adds the index-column count,
+because its projection retains the index columns of every entity it lists.
 
 | Figure | Ceiling | Profiles |
 |---|---|---|
-| `Field=` occurrences (`entityFieldOccurrences`) | 200,000 | `inspect`, `validate` |
-| `Field=` occurrences (`entityFieldOccurrences`) | 500,000 | `tables` |
-| content lines (`contentLineOccurrences`) | 400,000 | `inspect`, `validate` |
-| content lines (`contentLineOccurrences`) | 1,000,000 | `tables` |
-| Σ`L²` (`relationValueLengthSquares`) | 134,217,728 (2²⁷) | `inspect`, `validate` |
-| composed columns (`composedColumnsUpperBound`) | 524,288 (2¹⁹) | `inspect`, `validate` |
-| composed columns (`composedColumnsUpperBound`) | 4,194,304 (2²²) | `tables` |
-| relation columns (`relationColumnCountUpperBound`) | 32,768 (2¹⁵) | `tables` |
+| `Field=` occurrences (`entityFieldOccurrences`) | 200,000 | `envelope` (`inspect`, `validate`) |
+| `Field=` occurrences (`entityFieldOccurrences`) | 500,000 | `tables` (`tables`, `columns`, `relations`), `indexes` |
+| content lines (`contentLineOccurrences`) | 400,000 | `envelope` (`inspect`, `validate`) |
+| content lines (`contentLineOccurrences`) | 1,000,000 | `tables` (`tables`, `columns`, `relations`), `indexes` |
+| Σ`L²` (`relationValueLengthSquares`) | 134,217,728 (2²⁷) | `envelope` (`inspect`, `validate`) |
+| composed columns (`composedColumnsUpperBound`) | 524,288 (2¹⁹) | `envelope` (`inspect`, `validate`) |
+| composed columns (`composedColumnsUpperBound`) | 4,194,304 (2²²) | `tables` (`tables`, `columns`, `relations`), `indexes` |
+| relation columns (`relationColumnCountUpperBound`) | 32,768 (2¹⁵) | `tables` (`tables`, `columns`, `relations`), `indexes` |
+| index columns (`indexColumnCountUpperBound`) | 100,000 | `indexes` |
 
 
 **What the relation-column count does not bound.** Endpoint findings (`V_DANGLING_ENTITY`, up to two
@@ -892,9 +944,11 @@ document. It is a bound on retained relation columns and on the column-driven di
 the command's output.
 The comparison is `observed <= ceiling`: a document exactly at a ceiling is admitted, one past it is
 refused. The pre-scan gate compares `entityFieldOccurrences` first, so a document over both reports
-the `Field` count; the post-scan gate compares Σ`L²` first on the envelope profile, so a document over
-both reports the relation value proxy, and the composed bound first on `tables`, so a document over
-both there reports the composition. In both gates, every figure the profile reads is proved
+the `Field` count; the post-scan gate compares Σ`L²` first on the `envelope` profile, so a document
+over both reports the relation value proxy, the composed bound first on `tables`, and on `indexes` the
+composed bound, then the relation-column count, then the index-column count, so a document over
+several of them reports the first of that order. A counter refused under the shared composition keeps
+reporting the earlier reason. In both gates, every figure the profile reads is proved
 comparable before the first comparison. Nothing is clamped, rounded or saturated — an observation that cannot be read as a
 non-negative safe integer, or a ceiling that cannot be read as a positive safe integer, is an
 internal defect (`ResourceMeasureError`, `ResourceAdmissionError`) and never a refusal, because a
@@ -904,25 +958,38 @@ variables, CLI options or per-file overrides for these numbers.
 **One budget object per command, checked before it is used.** A budget carries its own `profile` and
 the ceilings that profile caps, and `createPipeline(budget)` takes that one argument: a profile cannot
 be paired with ceilings that decide against something else, because there is no second value to pass.
-Construction resolves the budget through `withResourceBudget()`, which accepts exactly the two profile
-values at runtime — an unknown, empty, mistyped or missing `profile` throws `ResourceAdmissionError`
-rather than falling into the `tables` branch — and re-checks all eight ceilings. A bad configuration
-is therefore a defect that stops the pipeline **before any file is opened**, while a document over a
-ceiling is a refusal; the two are never the same answer. `src/cli.ts` passes
-`DEFAULT_RESOURCE_BUDGETS.envelope` and `src/tables-command.ts` `DEFAULT_RESOURCE_BUDGETS.tables`, and
-those defaults are frozen at runtime (the table and each profile object), so a running process cannot
-be judged against ceilings the source does not state.
+Construction resolves the budget through `withResourceBudget()`, which accepts exactly the three
+profile values at runtime — an unknown, empty, mistyped or missing `profile` throws
+`ResourceAdmissionError` rather than falling into the `tables` branch — and re-checks every ceiling
+that profile declares (four, four or five, thirteen in all). A bad configuration is therefore a
+defect that stops the pipeline **before any file is opened**, while a document over a ceiling is a
+refusal; the two are never the same answer. `src/cli.ts` passes `DEFAULT_RESOURCE_BUDGETS.envelope`,
+`src/tables-command.ts` `DEFAULT_RESOURCE_BUDGETS.tables`, and the `COMMAND_TABLE` in
+`src/commands.ts` gives `indexes` its own `DEFAULT_RESOURCE_BUDGETS.indexes` beside the three listing
+commands that share the `tables` profile; those defaults are frozen at runtime (the table and each
+profile object), so a running process cannot be judged against ceilings the source does not state.
+
+**The `indexes` ceilings are an approved record, not a number chosen in code.** The five values are
+recorded once in [calibration/indexes-budget.json](calibration/indexes-budget.json), with the report
+they were calibrated from, the report's SHA-256, and the approval's decision, approver, date and URL;
+the source states the same numbers. The enable guard (`src/indexes-guard.ts`) keeps the registration
+honest: it fails closed on a record that is missing, malformed or not `approved`, on a report digest
+that does not match the bytes on disk, and on a budget that is not deep-equal to the record's profile
+plus its five ceilings. It is a pure function over injected inputs, exercised in-process by
+`tests/indexes-guard.test.ts`. The `envelope` and `tables` profiles and their values are unchanged.
 
 **A refusal is the fatal family's** (`E_LIMIT_BUDGET`, §11): `status: "failed"`, `source` and
 `completeness` `null`, `unsupported` empty, `limits.truncated` `false`, exit `1` for every command,
 and the one fatal line on stderr. Both gates return through the same refusal arm, so the `counter`
 names which one fired and nothing else in the shape differs. What stdout carries follows the
-command's **format**, and only two of the three forms are an envelope: `inspect` and `validate` emit
-their JSON envelope with `schema` `null`; `tables --format json` emits the tables document with
-`result` `null`; `tables` text emits the text failure framing — the status note, `# objects: none
-(status failed)` and `# completeness: none (status failed)`, with no table header and no envelope at
-all (`docs/proposals/human-cli.md` §3.8, §5.6). A refusal is therefore never described as "three
-envelopes": two commands' envelopes and one command's text form.
+command's **format**: `inspect` and `validate` emit their JSON envelope with `schema` `null`, and
+`tables`, `columns`, `relations` and `indexes` emit their own document with `result` `null` under
+`--format json`. In text, a listing writes a failure framing instead — for `tables` the status note,
+`# objects: none (status failed)` and `# completeness: none (status failed)`, with no table header
+and no envelope at all (`docs/proposals/human-cli.md` §3.8, §5.6); the other three write their own
+`none (status failed)` count note and the same shared groups, with no row and no legend. A refusal is
+therefore never described as "a set of envelopes": two commands emit an envelope, and four emit a
+document or a text framing according to their format.
 
 A post-scan refusal replaces the four stage results; a pre-scan refusal is returned before the scan
 exists. Either way no scan, classification or semantics of a refused document leaves the pipeline
@@ -941,8 +1008,10 @@ entity → a 372,293,684-byte envelope at 1.78 GB peak RSS; 1,155,516 `Field` li
 bytes) → per-stage heap figures up to the end of `integrate()` (load 82, scan 594, classify 2,628,
 semantics 2,847 MiB), then OOM in `serialize()` (§10.3). Those runs report peak RSS or a heap figure
 at a named stage; none reports a heap breakdown inside the stage that aborted, and none isolates
-any counter as the cause of a failure. The other direct figures are the 39 committed synthetic
-fixtures, whose maxima are Σ`L²` **277** and composed columns **2**.
+any counter as the cause of a failure. The other direct figures are the 39 synthetic fixtures that
+were committed when those runs were recorded, whose maxima are Σ`L²` **277** and composed columns
+**2**; the corpus has since grown to 44 `.a5er` fixtures (49 catalogued entries), and no new ceiling
+measurement was taken from them.
 
 **The 20,878,001-byte run, in full, and it is a run of that time, not of this build.** That input was
 20,878,001 bytes carrying 1,999,000 unknown keys in 1,999,008 physical lines; `inspect` exited `1`
@@ -975,12 +1044,19 @@ not share one kind of evidence, so they are stated apart.
   peak RSS at whole-command granularity (docs/proposals/human-cli.md §7.1, §10.3), none of them a refusal boundary for any
   counter, and those figures neither prove nor disconfirm these three numbers. Whether they sit above
   or below the real boundary is unknown.
-- All eight ceilings, the anchored 200,000 included, are **operating thresholds this build ships**,
+- Every ceiling, the anchored 200,000 included, is an **operating threshold this build ships**,
   not measured boundaries. None carries a proven relation to heap or RSS usage, and they are expected
   to move once F-4 ([issue #27](https://github.com/j1nn0/a5er-cli/issues/27)) measures where the
   boundary really is. The F4-D1 relation-column ceiling is the one whose *value* is a recorded policy
   choice rather than an operational judgement: it is a column budget, so a long name cannot reach it,
   and the committed corpus measures at most 5 columns against its 32,768.
+- The `indexes` profile's own ceiling, `indexColumnCountUpperBound` **100,000**, has the same kind
+  of evidence and one more record: its calibration report measured the real CLI admitting a document
+  exactly at the ceiling and refusing one just past it, with exactly one `E_LIMIT_BUDGET` carrying
+  `counter: indexColumnCountUpperBound`, `observed: 100001` and `ceiling: 100000`
+  ([calibration/indexes-budget-calibration.md](calibration/indexes-budget-calibration.md) §12). That
+  is a boundary behaviour record on the measured environments — not a heap or RSS boundary, and not
+  a claim about an unmeasured platform.
 
 *Inference from the recorded shapes, and it is static rather than reproduced.* Both readings below
 
@@ -999,28 +1075,25 @@ measurement backs it.
 document with few lines and very long values passes the pre-scan gate and is decided by the
 post-scan ceilings, or by neither, exactly as before. A single line is bounded by `maxLineLength`
 (4 MiB) and the file by `maxBytes`, so the residual risk for a mixed document — many sections and a
-few very long values — is the one §10.3 describes: a document below all eight ceilings can still
-exhaust a small heap or reach the engine's string limit. A refusal is therefore a **cost bound, not
-a safety proof**.
+few very long values — is the one §10.3 describes: a document below every ceiling its profile reads
+can still exhaust a small heap or reach the engine's string limit. A refusal is therefore a **cost
+bound, not a safety proof**.
 
-**False positives** are possible: a legitimate document with a handful of relation values long enough
-to pass Σ`L²`, with more than 524,288 composed columns — the bound is `[Entity]` sections ×
-`CommonField=` declarations, so one section needs that many declarations and two need half of them —
 or with more than 200,000 `Field=` lines in its entity sections or more than 400,000 content lines
-(the envelope profile's values; `tables` sits higher), is refused although it might have completed.
-**False negatives** are expected: a document under all eight ceilings can still exhaust the heap or
-reach the string limit below them, because the recorded failures were driven by line counts,
-envelope size and name length, and only the line counts are bounded here. The gate never claims the
-file is invalid — the diagnostics before it are silent about correctness.
+(the `envelope` profile's values; `tables` and `indexes` sit higher), is refused although it might
+have completed. **False negatives** are expected: a document under every ceiling its profile reads
+can still exhaust the heap or reach the string limit below them, because the recorded failures were
+driven by line counts, envelope size and name length, and only the line counts are bounded here. The
+gate never claims the file is invalid — the diagnostics before it are silent about correctness.
 
-Because every committed fixture is admitted, the gate is invisible in the fixture corpus: all 39
-synthetic fixtures × 4 command forms (`inspect`, `validate`, `tables`, `tables --format json`) are
-stdout-, stderr- and exit-code-identical to the pre-gate build, 156 of 156 (`test-strategy.md` §10
-G-10), and the same 156 of 156 holds against the build before the pre-scan gate was added. The one
-behaviour change is intentional and new: a document above a ceiling that used to be processed —
-expensively — is now refused, and a document past a pre-scan ceiling is now refused before its scan
-runs. A document **below all eight ceilings** behaves as it did, and that includes the cases where
-the heap runs out (§10.3): the gate was not built to catch those.
+Because every committed fixture is admitted, the gate is invisible in the fixture corpus: `inspect`
+and `validate` on all 49 catalogued fixtures — 98 runs — are stdout-, stderr- and exit-code-identical
+to the pre-gate build (`test-strategy.md` §10 G-10), and the same fence held for the 39 fixtures that
+existed when the pre-scan gate was added. The one behaviour change is intentional and new: a document
+above a ceiling that used to be processed — expensively — is now refused, and a document past a
+pre-scan ceiling is now refused before its scan runs. A document **below every ceiling its profile
+reads** behaves as it did, and that includes the cases where the heap runs out (§10.3): the gate was
+not built to catch those.
 
 ---
 
@@ -1038,10 +1111,11 @@ Four families, distinguished by **who can fix them** and **whether schema can be
 The Exit column is `ExitPolicy` (`inspect` ∈ {0, 1}, `validate` ∈ {0, 1, 3}), which is
 **Integration data, not an envelope member** (§12). Everything a file can cause is in that table;
 the codes outside it belong to the command layer (§12's exit table): `2` for *command-line misuse*,
-decided from the tokens before any input is read; `4` for a `columns` operand that selects no single
-entity or view, which depends on the operand and the file together; and `70`/`74` for the two listing
-commands' output failures. A file never produces `2`, and no `E_`/`D_`/`S_`/`V_` code maps to `2`,
-`4`, `70` or `74`.
+decided from the tokens before any input is read; `4` for a `columns` or `indexes` operand that
+selects no single object the command can answer for — `columns` accepts an entity or a view,
+`indexes` an entity only — which depends on the operand and the file together; and `70`/`74` for the
+four listing commands' output failures. A file never produces `2`, and no `E_`/`D_`/`S_`/`V_` code
+maps to `2`, `4`, `70` or `74`.
 
 ```ts
 export type Severity = 'fatal' | 'error' | 'warning' | 'info'
@@ -1109,22 +1183,22 @@ key is a `warning` (U6 defines no semantics).
 
 `inspect` and `validate` write one envelope per invocation, on **stdout**, and nothing else there:
 the stream is exactly one JSON document plus the newline that ends it, so a consumer can parse it
-whole. `tables` writes a human-readable listing by default and one envelope of its own shape with
-`--format json`; both are specified in `docs/proposals/human-cli.md` §4 and §5. `columns` follows the
-same two-format rule for a different payload: the columns of **one** object, selected by its exact
 physical name. `relations` lists every `[Relation]`/`[Relationship]` the file declares with the same
-two-format rule. Human-readable diagnostics go to **stderr**; JSON is never mixed with prose. stderr
-carries one line per `fatal` or `error` diagnostic — the two severities that can decide a non-zero
-exit — and nothing for `warning`/`info`, whose complete record is the envelope. The format is a
-per-command concern: `json` is the only format of `inspect` and `validate` and the default of both,
-while `tables`, `columns` and `relations` take `text` (the default) or `json`.
+two-format rule, and `indexes` lists the index records of every `[Entity]` — or of one entity, named
+by a second, optional operand — in the same two formats. Human-readable diagnostics go to **stderr**;
+JSON is never mixed with prose. stderr carries one line per `fatal` or `error` diagnostic — the two
+severities that can decide a non-zero exit — and nothing for `warning`/`info`, whose complete record
+is the envelope. The format is a per-command concern: `json` is the only format of `inspect` and
+`validate` and the default of both, while `tables`, `columns`, `relations` and `indexes` take `text`
+(the default) or `json`.
 
-**Four shapes, one selection key.** A document is discriminated on `command`: `inspect` and
-`validate` carry `schema` at position 7, `tables`, `columns` and `relations` carry `result` there.
-`command` sits at position 3 and `contractVersion` at position 1 in every shape, so a consumer
-selects its decoder from `(command, contractVersion)` and must reject a pair it does not support
-instead of guessing the shape from which keys happen to be present. The tables shape is specified
-in `docs/proposals/human-cli.md` §5.2; its shared members are the ones below, verbatim.
+**Five shapes, one selection key.** A document is discriminated on `command`: `inspect` and
+`validate` carry `schema` at position 7, `tables`, `columns`, `relations` and `indexes` carry
+`result` there. `command` sits at position 3 and `contractVersion` at position 1 in every shape, so a
+consumer selects its decoder from `(command, contractVersion)` and must reject a pair it does not
+support instead of guessing the shape from which keys happen to be present. The tables shape is
+specified in `docs/proposals/human-cli.md` §5.2; its shared members are the ones below, verbatim, and
+every listing carries the same ten keys.
 
 **The columns payload is the inspected object's own record.** `result` carries `kind`, the object's
 `sectionIndex`, `span`, decoded `pname` and `lname`, and `columns` — which is the same
@@ -1150,14 +1224,38 @@ of the key), and `columnsAligned` is three-valued: `true`/`false` when both list
 `null` when a side is absent. An unresolved endpoint is a diagnostic inside the document, not a
 failed read: the exit code stays `0`.
 
-**The listing framing is qualified.** `tables`, `columns` and `relations` text emit no envelope, and
-for each of them the "exactly one JSON document" framing holds only when the write succeeds: after
-exit `70` (output generation failed) or `74` (stdout write failed or closed early), stdout may hold
-any prefix of the output, and "accepted" means accepted by Node, not delivered. An invocation that
-exits `0` through the bounded writer is not proof that a reader received every byte. The `inspect`
-and `validate` sentences are unchanged: their write path does not change. A **failed** document does
-not turn their text into an envelope either: the framing follows the format, not the status, and
-`E_LIMIT_BUDGET` is described per format once, in §10.5.
+**The indexes payload reuses the inspected records and adds only counting.** `result` carries four
+members. `selection` is `null` for whole-diagram scope and, for a selected entity, the argv operand
+as written plus the `sectionIndex` it matched. `objects` counts entities, views and subtypes of the
+whole document, so the three numbers add up to `schema.objects.length` of `inspect` even when one
+entity is selected. `entities` lists every `[Entity]` in file order — or exactly the selected one —
+with `objectIndex` (its position in `schema.objects`, gaps left in place), `sectionIndex`, `span`,
+`pname` (`null` when the entity declares no `PName`, `""` kept as `""`), `lname` and `indexes`: the
+very `JsonIndexes` record `inspect` publishes (`canonical`, `legacy`, `legacyOptions`,
+`primarySource`), deep-equal to `schema.objects[objectIndex].indexes`, so the two commands cannot
+disagree and no new record shape is invented here. `summary` counts the listed entities
+(`entities`, `withRecords`, `withoutRecords`, `withBothSources`) and their records (`records`,
+`unrecognised`); it is narrowed by the selection while `objects`, `status`, `diagnostics`,
+`unsupported` and `completeness` stay document-wide. An entity with no index record is a document
+with three empty arrays and exit `0`, never a selection failure, and an `IndexOption` alone does not
+raise `V_INDEX_LEGACY_ONLY`.
+
+**Two orders, on purpose.** The JSON record arrays keep the file's order within each source kind —
+the `canonical` records are in declaration order, then `legacy`, then `legacyOptions` — because that
+is how `inspect` publishes them and the two documents are meant to be compared field for field. The
+`indexes` text table interleaves the three spellings by the record's own key line instead, ties broken
+canonical, then legacy, then legacy option, so a reader sees the file's own sequence. Neither order
+is a merge: two records with the same name and columns stay two records, and no de-duplication
+happens on either side.
+
+**The listing framing is qualified.** `tables`, `columns`, `relations` and `indexes` text emit no
+envelope, and for each of them the "exactly one JSON document" framing holds only when the write
+succeeds: after exit `70` (output generation failed) or `74` (stdout write failed or closed early),
+stdout may hold any prefix of the output, and "accepted" means accepted by Node, not delivered. An
+invocation that exits `0` through the bounded writer is not proof that a reader received every byte.
+The `inspect` and `validate` sentences are unchanged: their write path does not change. A **failed**
+document does not turn their text into an envelope either: the framing follows the format, not the
+status, and `E_LIMIT_BUDGET` is described per format once, in §10.5.
 
 ```json
 {
@@ -1347,18 +1445,18 @@ command layer (§11, §17 TBD-O7, and `docs/proposals/human-cli.md` §3.7 for th
 
 **The exit table (TBD-O7, decided).** One code per invocation. A loaded file decides the first two
 codes, because `integrate()` answers those columns from the severities alone; `src/cli.ts` maps the
-command to its column and adds nothing. The remaining rows are decided elsewhere: `4` by
-`columns`' own selection, and `70`/`74` by the listing writer.
+command to its column and adds nothing. The remaining rows are decided elsewhere: `4` by the two
+commands' own selection, and `70`/`74` by the listing writer.
 
 | Code | `inspect` | `validate` | What was written |
 |---|---|---|---|
-| `0` | any non-failed read, `degraded` included | no `error`-severity diagnostic | one envelope on stdout for `inspect`, `validate`, `tables --format json`, `columns --format json` and `relations --format json`; the text formats write their listing instead. stderr stays empty unless the result carries a `fatal`/`error` diagnostic — `warning`/`info` findings live only in the envelope |
-| `1` | any `fatal` diagnostic | any `fatal` diagnostic | `inspect`/`validate` still emit their envelope, with `source`, the payload and `completeness` `null`; `tables`/`columns`/`relations --format json` emit their document with `result` `null`, and their text formats a failure framing; stderr carries the fatal line |
+| `0` | any non-failed read, `degraded` included | no `error`-severity diagnostic | one envelope on stdout for `inspect`, `validate`, `tables --format json`, `columns --format json`, `relations --format json` and `indexes --format json`; the text formats write their listing instead. stderr stays empty unless the result carries a `fatal`/`error` diagnostic — `warning`/`info` findings live only in the envelope |
+| `1` | any `fatal` diagnostic | any `fatal` diagnostic | `inspect`/`validate` still emit their envelope, with `source`, the payload and `completeness` `null`; `tables`/`columns`/`relations`/`indexes --format json` emit their document with `result` `null`, and their text formats a failure framing; stderr carries the fatal line |
 | `3` | never | any `error`-severity diagnostic | one envelope whose `status` is `degraded`; stderr carries the error line |
 | `2` | — | — | nothing on stdout; the usage block on stderr. Decided before any input is read, so no file can cause it |
-| `4` | — | — | `columns` only: the operand selects no single entity or view. Nothing on stdout in either format; one escaped line on stderr naming the operand, and for several matches the candidate section indexes in document order |
-| `70` | — | — | `tables`, `columns` and `relations`: the output could not be generated, so stdout is incomplete and must be discarded |
-| `74` | — | — | `tables`, `columns` and `relations`: the stdout write failed (anything but a closed pipe) or closed early, so stdout is incomplete |
+| `4` | — | — | `columns` and `indexes`: the operand selects no single object the command can answer for — `columns` accepts an entity or a view, `indexes` an entity only. Nothing on stdout in either format; one escaped line on stderr naming the operand, and for several matches the candidate section indexes in document order. An entity with no index record is not this case: `indexes` writes a document and exits `0` |
+| `70` | — | — | `tables`, `columns`, `relations` and `indexes`: the output could not be generated, so stdout is incomplete and must be discarded |
+| `74` | — | — | `tables`, `columns`, `relations` and `indexes`: the stdout write failed (anything but a closed pipe) or closed early, so stdout is incomplete |
 
 The split is what makes `V_DUPLICATE_OBJECT_NAME` (sem-08) and `V_MISSING_REQUIRED_KEY` (sem-09)
 exit `0` under `inspect` and `3` under `validate` (`test-strategy.md` §14 stage 5).
@@ -1373,11 +1471,19 @@ A single object, abbreviated, to show span/raw/origin co-location:
   "lname":     { "value": "ユーザー", "origin": "declared", "raw": "\"ユーザー\"", "span": { "…": "…" } },
   "primaryKey":{ "value": ["id"], "origin": "inferred",
                  "derivedFrom": [{ "keyLine": 33, "ordinal": 0 }], "span": null },
-  "indexes":   [{ "name": { "value": "users_ix1", "origin": "declared", "raw": "\"users_ix1\"" },
-                  "uniqueness": { "value": "unique", "origin": "declared", "raw": "1" },
-                  "columns": { "value": ["user_name", "birthday"], "origin": "declared",
-                               "raw": "\"user_name,birthday\"" },
-                  "origin": "declared" }],
+  "indexes":   { "primarySource": "canonical",
+                 "canonical": [{ "name": { "value": "users_ix1", "origin": "declared",
+                                           "raw": "\"users_ix1\"" },
+                                 "uniqueness": { "value": "unique", "origin": "declared", "raw": "1" },
+                                 "uniquenessToken": "1",
+                                 "columns": [{ "value": "user_name", "origin": "declared",
+                                               "raw": "user_name" },
+                                             { "value": "birthday", "origin": "declared",
+                                               "raw": "birthday" }],
+                                 "option": { "value": "", "origin": "declared", "raw": "\"\"" },
+                                 "elementsSeen": 4, "raw": "\"users_ix1\",1,\"user_name,birthday\",\"\"",
+                                 "role": "primary" }],
+                 "legacy": [], "legacyOptions": [] },
   "effectiveColumns": { "status": "complete", "columns": [] }
 }
 ```
@@ -1498,7 +1604,8 @@ src/
   syntax/       line scanner, complex splitter, Field/Position/Index decoders
   schema/       section-scoped key registry, FORMAT profiles
   model/        Span, Value, RawEntry, AST, ResolvedSchema types
-  resolve/      PK, indexes (canonical + legacy), pages, domains, common fields
+  resolve/      PK, indexes (canonical, legacy and legacyOptions, plus primarySource), pages,
+                domains, common fields
   validate/     referential and structural checks
   json/         envelope serialisation, completeness counters
   diagnostics/  code enum, severity, factory, truncation

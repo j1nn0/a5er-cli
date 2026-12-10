@@ -76,7 +76,8 @@ else:
 *.a5er
 !tests/fixtures/synthetic/fmt-01-baseline.a5er
 !tests/fixtures/synthetic/enc-02-no-bom.a5er
-# ... one line for each of the 44 synthetic catalog entries
+# ... one line for each of the 44 tracked .a5er fixtures (the catalog has 49 entries:
+# these 44 plus five byte-shaped generators under tests/fixtures/bytes/)
 ```
 
 Rationale, in order of weight:
@@ -402,7 +403,7 @@ v1 — it is reported, because a percentage would let an untested branch hide be
 
 | Gate | Check | Where |
 |---|---|---|
-| G-1 | `completeness` **reconciles** on every non-failed fixture with that fixture's concrete counts: each partition is a two-term identity (`sections.parsed + sections.preservedRaw == sections.total`, `keys.parsed + keys.preservedRaw == keys.total`, `lines.accounted == lines.total`), `sections.unknown == sections.preservedRaw`, and both remainders (`lines.dropped`, the aggregate `dropped`) are 0 — never a bare `dropped === 0`. `unsupported` is evidence and never a third term (§13) | `json-goldens.test.ts` (all 42 schema-bearing goldens and their catalog entries), `validate-integration.test.ts` and `schema-registry.test.ts` (every synthetic fixture) |
+| G-1 | `completeness` **reconciles** on every non-failed fixture with that fixture's concrete counts: each partition is a two-term identity (`sections.parsed + sections.preservedRaw == sections.total`, `keys.parsed + keys.preservedRaw == keys.total`, `lines.accounted == lines.total`), `sections.unknown == sections.preservedRaw`, and both remainders (`lines.dropped`, the aggregate `dropped`) are 0 — never a bare `dropped === 0`. `unsupported` is evidence and never a third term (§13) | `json-goldens.test.ts` (all 47 schema-bearing goldens and their catalog entries), `validate-integration.test.ts` and `schema-registry.test.ts` (every synthetic fixture) |
 | G-2 | Exact diagnostic code multiset matches each expected envelope | `assertCodes` |
 | G-3 | **Every** non-fatal code in the taxonomy is produced by at least one fixture | `catalog.test.ts` cross-check of codes in expected files vs `DiagnosticCode` |
 | G-4 | No `any` in `src/` | `tsc --noEmit` plus a guard test scanning for `: any`, `as any`, `<any>` |
@@ -410,9 +411,9 @@ v1 — it is reported, because a percentage would let an untested branch hide be
 | G-6 | No snapshot auto-update and no committed `.snap` files | guard test asserting no `__snapshots__` directory exists |
 | G-7 | Immutability holds for every command | `imm-01` |
 | G-8 | Fixture integrity: every catalog ID exists, is tracked, and is not ignored | `catalog.test.ts` runs `git ls-files` and `git check-ignore --no-index` |
-| G-9 | Policy: the tracked `.a5er` set equals the catalog's synthetic fixtures (exactly 44 today); any other tracked `.a5er` fails | `catalog.test.ts` compares `git ls-files '*.a5er'` with the registry and checks the `.gitignore` allowlist with `git check-ignore --no-index`; CI may run the same `ls-files` comparison |
+| G-9 | Policy: the tracked `.a5er` set equals the catalog's synthetic `.a5er` fixtures — 44 today, the 49 catalog entries minus the five byte-shaped generators — and any other tracked `.a5er` fails | `catalog.test.ts` compares `git ls-files '*.a5er'` with the registry and checks the `.gitignore` allowlist with `git check-ignore --no-index`; CI may run the same `ls-files` comparison |
 | G-10 | **`inspect` and `validate` stay byte-identical** to the baseline: 49 fixtures × 2 commands, stdout and stderr compared as raw UTF-8 bytes against expectations built from the committed goldens and the fixture's diagnostics — never from `serialize()` | `cli-byte-regression.test.ts` (98 runs); the 44 pre-existing fixtures' goldens are unchanged — WU-3 only adds five (T-42, D-10c) — and `git diff` shows nothing under `tests/fixtures/` for them |
-| G-11 | The **admission gate** is wired at both points and its refusal is a contract: one `E_LIMIT_BUDGET` with exact `counter`/`observed`/`ceiling`, the limits the read applied, no `scan`/`classification`/`semantics`, `unsupported` `[]`, `limits.truncated` `false`, and exit `1` for `inspect`, `validate` and `tables`. The pre-scan gate counts `entityFieldOccurrences` and `contentLineOccurrences` from the decoded text and refuses before `scanSource()` runs; the post-scan gate compares Σ`L²` and the composed bound as before. What stdout carries follows the command's format, and only two of the three forms are JSON: `inspect`/`validate` emit their envelope with `schema` `null`, `tables --format json` the tables document with `result` `null`, and `tables` text the text failure framing with no table header (`architecture.md` §10.5). Also: a read that already failed keeps its own fatal and is never measured; `ResourceMeasureError`/`ResourceAdmissionError` stay internal (`tables` Phase A still `70`); a document exactly at a ceiling is admitted and one past it is refused; the pre-scan gate reports the `Field` count before the content count | `pipeline-admission.test.ts` (the wiring of both gates, the per-profile decisions, the refusal per format, the fatal line, the pre-scan counters and their order, a delegating `scanSource` wrapper proving zero scan calls on a pre-scan refusal and one on an admitted document, `tables` end to end through `runTablesCommand`, internal errors, admitted-document equality with the pre-gate composition); `budget-admission.test.ts` (the decision itself, over hand-built measures and hand-built shapes) |
+| G-11 | The **admission gate** is wired at both points and its refusal is a contract: one `E_LIMIT_BUDGET` with exact `counter`/`observed`/`ceiling`, the limits the read applied, no `scan`/`classification`/`semantics`, `unsupported` `[]`, `limits.truncated` `false`, and exit `1` for every one of the six commands. The pre-scan gate counts `entityFieldOccurrences` and `contentLineOccurrences` from the decoded text and refuses before `scanSource()` runs; the post-scan gate compares Σ`L²` and the composed bound as before on the `envelope` profile, and on `indexes` the composed bound, then the relation-column count, then the index-column count. What stdout carries follows the command's format: `inspect`/`validate` emit their envelope with `schema` `null`, and each of the four listings emits its own document with `result` `null` under `--format json`, or its text failure framing with no table header and no row. Also: a read that already failed keeps its own fatal and is never measured; `ResourceMeasureError`/`ResourceAdmissionError` stay internal (`tables` and `indexes` Phase A still `70`); a document exactly at a ceiling is admitted and one past it is refused; the pre-scan gate reports the `Field` count before the content count | `pipeline-admission.test.ts` (the wiring of both gates, the per-profile decisions including the `indexes` gate and its precedence order, the refusal per format, the fatal line, the pre-scan counters and their order, a delegating `scanSource` wrapper proving zero scan calls on a pre-scan refusal and one on an admitted document, `tables` and `indexes` end to end, internal errors, admitted-document equality with the pre-gate composition); `budget-admission.test.ts` (the decision itself, over hand-built measures and hand-built shapes); `cli-indexes.test.ts` T-39e (the real dispatch at K and K+1, described in §13.2) |
 
 G-4 and G-5 are guard tests, not lint rules, because no linter is decided in
 `architecture.md` §15. They are a stopgap: once a linter is chosen, both move to lint rules and
@@ -450,11 +451,12 @@ trailing element makes the count an over-estimate.
 The gates are tested in four layers besides that measurement layer.
 
 1. **The decision** (`budget-admission.test.ts`) — hand-built `ResourceMeasure` and hand-built
-   `SourceShape` records: every boundary at and one past each of the eight ceilings, in both
+   `SourceShape` records: every boundary at and one past each ceiling a profile reads, in both
    directions (a fixed ceiling against three observations, a fixed observation against three
-   ceilings), the `Field`-before-content order, the composed-before-columns order on `tables`,
-   invalid observations and ceilings, profile separation, immutability, determinism, and a fixed
-   exception message that repeats no input value.
+   ceilings), the `Field`-before-content order, the composed-then-relation-then-index precedence on
+   `indexes`, the composed-before-columns order on `tables`, invalid observations and ceilings,
+   profile separation, immutability, determinism, and a fixed exception message that repeats no
+   input value.
 2. **The wiring** (`pipeline-admission.test.ts`) — committed synthetic fixtures staged as disposable
    copies, hand-written small documents, and a **small budget passed as the one argument of
    `createPipeline(budget)`**. That argument carries the profile and exactly the ceilings it caps, so
@@ -523,8 +525,8 @@ Consequences for the fixture policy and the gates:
 - **`E_LIMIT_BUDGET` is outside G-3 by construction**: G-3 covers the non-fatal codes, so a fatal no
   fixture can reach needs no exemption, and the measurement, decision and wiring layers are its
   coverage.
-- **The 44 goldens are unchanged** and none carries the new code: no fixture is refused, so no
-  expected envelope changed.
+- **The goldens are unchanged** — 49 committed, 47 of them schema-bearing — and none carries the new
+  code: no fixture is refused, so no expected envelope changed.
 - **The five figures are not envelope members.** A refusal publishes one of them inside
   `E_LIMIT_BUDGET.details`; an admitted document publishes nothing about them.
 - **`observed` is an aggregate, not a quotation.** It is computed from the document's structure — a
@@ -570,20 +572,24 @@ fields. It is not a correctness oracle, so it must not assert a specific shape.
 
 ## 13. CI mapping
 
-Jobs already exist in `.github/workflows/ci.yml`; this table names the suites they run:
+The workflow has two jobs, and the full test suite runs in the first one:
 
 | Job | Runner | Command | Notes |
 |---|---|---|---|
-| `typecheck` | ubuntu, node 24 + 26 | `pnpm typecheck` (`tsc --noEmit`) | `strict` + `noUncheckedIndexedAccess` |
-| `test` | ubuntu, node 24 + 26 | `pnpm test` (`vitest run`) | All levels; ~60 s budget |
-| `test-windows` | windows, node 24 | `vitest run immutability fixtures` | Line endings, mtime granularity, path handling |
-| `build` | ubuntu, node 24 | `pnpm build` | Proves the package compiles as ESM |
-| `fixture-policy` | ubuntu | `git ls-files '*.a5er'` must equal the 44 catalogued synthetic paths exactly; `git check-ignore --no-index` must report every one of them as not ignored and an unregistered `.a5er` as ignored | Guards the confidentiality rule (G-8, G-9) |
-| `no-update` | ubuntu | `git diff --exit-code` after `vitest run` | Fails if anything rewrote an expected file |
+| `verify` | ubuntu-latest and windows-latest, node 24 + 26 | `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` | Every level, on every OS/Node pair. `typecheck` is `tsc --noEmit` with `strict` + `noUncheckedIndexedAccess`; `test` is `vitest run`, which runs G-8/G-9's fixture policy through `catalog.test.ts` (G-9's `git ls-files '*.a5er'` / `git check-ignore --no-index` checks are part of the suite), G-10's byte fence and G-6's no-snapshot guard. The workflow has no separate `git diff` step |
+| `pack smoke` | ubuntu-latest and windows-latest, node 24 + 26 | `pnpm pack`, a tarball content check, then an install of that tarball into a temp project | Proves the package compiles and installs as ESM and that the installed binary reports its version, answers `--help`, reads one fixture with `inspect`, exits `3` on `sem-08` with `validate` and exits `2` on an unknown command. It installs a tarball built from the commit, not the registry package |
 
 Node 24 is the floor (`architecture.md` §15 and `engines` in `package.json`); node 26 is included
 to catch runtime drift early. pnpm is pinned to 11.28.12 through `packageManager`, which
 `pnpm/action-setup` reads. macOS is not a CI target in v1 (`TBD-T3`).
+
+**The counts this matrix last reported, on the tagged release commit `b1c71aa`:** the four `verify`
+jobs all succeeded. Linux (node 24 and node 26) passed 68 of 68 test files and 2818 of 2818 tests.
+Windows (node 24 and node 26) passed 67 files with 1 skipped, and 2811 tests with 7 skipped out of
+2818; the skipped file is `io-fifo.test.ts`, whose FIFO cases need POSIX, and the other skips are
+platform-gated cases in `cli-indexes.test.ts` (three: a FIFO input, a POSIX-only case and `/dev/full`),
+`cli-tables-io.test.ts` (one: `/dev/full`) and `fixtures.test.ts` (one: a POSIX-only case). Those are
+reported skips, not silent ones; none of them hides a failure.
 
 ### 13.1 The `a5er tables` suite (`docs/proposals/human-cli.md` §8)
 
@@ -601,7 +607,7 @@ The `tables` tests run in the same `verify` job, in-process or by spawning the b
 | Real pipes (§7.3 R-1, R-1j, R-2, R-2f, R-11) | `cli-tables-io.test.ts` | Never assumes `EPIPE` is observed. R-1 and R-1j share one contract: no signal, exit `0`, empty stderr, and `1 ≤ received ≤ full length` with the reader provably destroyed *after* the first chunk; R-2 destroys it before any data and asserts `received === 0`; R-2f keeps the read's code and the fatal line. Every spawned child carries its **own 20 s limit** and is killed when it fires, so a hang fails that case instead of the suite |
 | R-11 receipt | `cli-tables-io.test.ts` | txt-01: text byte-compared with the hand-authored block, JSON **composed** from the committed golden's shared members plus the hand-derived `result`, never from `serialize()`/`toTablesEnvelope()`. `<big>`: the file-redirect bytes equal the fully received pipe bytes, and every row's physical and logical name is decoded in order with no gap or duplicate |
 | `/dev/full` (R-4) | `cli-tables-io.test.ts` | **Linux only**, `it.runIf(process.platform === 'linux')`; reported as a platform skip elsewhere. The file is absent on Windows and macOS, so there is nothing to redirect to |
-| Byte fence for `inspect`/`validate` (G-10) | `cli-byte-regression.test.ts` | 88 spawned runs, `encoding: 'buffer'` |
+| Byte fence for `inspect`/`validate` (G-10) | `cli-byte-regression.test.ts` | 98 spawned runs, `encoding: 'buffer'` |
 
 **Not in CI.** The `tables` measurement beyond the string limit (B-6: a 1,999,000-unknown-key
 document through `--format json`) is a manual run: the recorded one needed a 4 GiB V8 heap and took
@@ -622,8 +628,10 @@ gate compares that figure before `scanSource()` runs (`architecture.md` §10.5).
 from the recorded shape and the counter definitions, not a fresh observation: **the input was not
 re-executed on the current HEAD**, so no measured refusal is stated for it. A document of the
 recorded single-entity `Field` shape is counted by `entityFieldOccurrences`, at 200,000 for
-`inspect`/`validate` and 500,000 for `tables`. What the gate does not do is bound memory: a document
-below all eight ceilings can still exhaust the heap or reach the string limit, which is the risk
+recorded single-entity `Field` shape is counted by `entityFieldOccurrences`, at 200,000 for
+`inspect`/`validate` and 500,000 for `tables` and `indexes`. What the gate does not do is bound
+memory: a document below every ceiling its profile reads can still exhaust the heap or reach the
+string limit, which is the risk
 [issue #27](https://github.com/j1nn0/a5er-cli/issues/27) tracks.
 
 **The B-6 run as recorded.** Node.js 24.22.3; a synthetic document of one entity carrying 1,999,000
@@ -657,6 +665,33 @@ time, the peak RSS, and the streaming parser's version and per-pass memory. Not 
 shell command line, the exact `jq` filter text, the input generator, the RSS sampling method, and any
 raw log excerpt. Those are therefore not stated here, and a re-run cannot yet be reproduced verbatim
 from this note alone. A parser that loads the document into memory is never accepted as B-6 evidence.
+
+### 13.2 The `a5er indexes` suite (`docs/proposals/indexes-command.md` §11.2)
+
+The `indexes` tests run in the same `verify` job, in-process or by spawning the built CLI:
+
+| Area | File | Notes |
+|---|---|---|
+| Decoding of the three spellings | `schema-indexinfo.test.ts`, `semantic-indexes.test.ts` | `IndexInfo` arity and flag text, the observed legacy shape and its `unrecognised` arm, the undocumented `IndexOption`, and `V_INDEX_LEGACY_ONLY` |
+| Projection (§8) | `json-indexes-contract.test.ts` | `selection`/`objects`/`entities`/`summary`, key sets and emission order, `objectIndex` as a position in `schema.objects`, and the encoder |
+| Five `idx-*` fixtures (§11.2 WU-3) | `json-indexes-fixtures.test.ts` | The registered fixtures' own golden expectations, hand-derived, never regenerated |
+| Text renderer (§7) | `text-indexes.test.ts`, `helpers/indexes-text-expectations.ts` | In-process; whole-output expectations hand-authored from the fixture text, including the D-11 key-line order |
+| Command layer (§5, §5.1, §5.2, §9.2) | `indexes-command.test.ts` | Operand grammar (including the declared-empty name), the selection arms, Phase A's guard, and `onPhaseACode`; deterministic stdout/stderr fakes |
+| End to end (§11.2 T-27 to T-46) | `cli-indexes.test.ts` | Spawned CLI: both formats, whole-diagram and selected, an entity with no records (exit `0`), none/ambiguous/view/subtype (exit `4`, empty stdout), the real `E_LIMIT_BUDGET` boundary below, `/dev/full` on Linux and a FIFO on POSIX |
+| Enable guard (T-39c) | `indexes-guard.test.ts` | The record's shape, an unapproved or digest-mismatching calibration report, a budget that is not deep-equal to the record, and the registered case |
+
+`observed: 100001`, `ceiling: 100000`. Both documents hold 20,000 canonical records with the same
+byte shape: K's records declare two columns each, and K + 1 declares one column more in the last
+record, so the single extra observation is the counter's own arithmetic and nothing else. Each
+document's own bytes, line count and SHA-256 are pinned in the test. This is the only place where a
+shipped ceiling is driven by the shipped value through the CLI; the other ceilings' boundaries are
+pinned by the pure decisions of layer 1 and by the defaults assertion.
+place where a shipped ceiling is driven by the shipped value through the CLI; the other ceilings'
+boundaries are pinned by the pure decisions of layer 1 and by the defaults assertion.
+
+**Not in CI.** The calibration report's own runs (`docs/calibration/indexes-budget-calibration.md`)
+are a recorded measurement, not a CI job; CI reproduces only the K/K+1 pair above at the shipped
+value.
 
 ---
 

@@ -24,20 +24,25 @@
  * than one string; `inspect` and `validate` keep their single synchronous write and their
  * one-string stderr unchanged (§3.10, F-1).
  *
- * **Streams** (§3, §12). stdout carries exactly one JSON envelope and never prose, so the whole
- * stream parses as one document. stderr carries prose and nothing else: one line per `fatal` or
+ * **Streams** (§3, §12). stdout carries one JSON envelope, or one listing document of that command's
+ * own shape, and never prose. stderr carries prose and nothing else: one line per `fatal` or
  * `error` diagnostic — the two severities that can decide a non-zero exit — and the usage block
- * for command-line misuse. `warning` and `info` findings are not repeated as prose; the envelope
- * is their complete record, and a text renderer is not part of this build (§12).
+ * for command-line misuse. `warning` and `info` findings are not repeated as prose; the envelope or
+ * listing is their complete record (§12).
  *
- * **Exit codes** (§12's table, TBD-O7). `0` for a non-failed `inspect` (`degraded` included) or a
- * `validate` without an `error`; `1` for a `failed` read, which still emits its envelope with
- * `source`, `schema` and `completeness` `null`; `3` for `validate` with an `error`; `2` for
- * misuse, decided here before any input is read, with stdout left empty.
+ * **Exit codes** (§12's table, TBD-O7). `0` for a non-failed `inspect` (`degraded` included), a
+ * `validate` without an `error`, or any of the four listings that produced a document; `1` for a
+ * `failed` read, which still emits its envelope with `source`, the payload and `completeness` `null`;
+ * `3` for `validate` with an `error`; `2` for misuse, decided here before any input is read, with
+ * stdout left empty; `4` for a `columns` or `indexes` operand that selects no single object the
+ * command can answer for, with stdout left empty; and `70`/`74` for a listing whose output could not
+ * be generated or whose stdout write failed, `74` outranking `70`.
  *
- * **Scope.** `--format json` is accepted and is the only format. The commands the roadmap still
- * holds back are not part of this build: they do not parse as commands, so they exit `2` with the
- * usage block, and the help text names only the commands that exist.
+ * **Scope.** `--format` is per command: `json` is the only format of `inspect` and `validate` and
+ * their default, while `tables`, `columns`, `relations` and `indexes` take `text` (the default) or
+ * `json`. The commands the roadmap still holds back are not part of this build: they do not parse
+ * as commands, so they exit `2` with the usage block, and the help text names only the commands that
+ * exist.
  *
  * The executable bit is not stored in this repository. `package.json#bin` points npm/pnpm at
  * `dist/cli.js`, and the package manager sets the mode when the package is linked or installed;

@@ -5,6 +5,15 @@
 > `unknown command "tables"`. This file changes no code, contract, golden, README, Skill or
 > version. Where the proposal needs one of those to change, §9 lists the change and says that it
 > needs agreement first.
+>
+> **Status note (2026-12-10, WU-9): implemented since.** The paragraph above is the status at the
+> baseline. P0's `tables` has since shipped, §10's `columns` and `relations` were specified and
+> shipped, and the `indexes` command shipped in `@j1nn0/a5er-cli` `0.3.0` with its own proposal
+> ([indexes-command.md](indexes-command.md)) — that command is not part of this document. The rest
+> of this file is kept as the design record written at the baseline: its normative body, its
+> decisions and its §10 outline are unchanged. The shipped behaviour is the CLI itself
+> (`a5er --help`), described by the repository `README.md` and `docs/architecture.md`; the README,
+> not this proposal, is the current description of the six commands.
 
 | | |
 |---|---|
