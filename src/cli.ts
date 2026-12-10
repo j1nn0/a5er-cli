@@ -112,7 +112,8 @@ Exit codes:
   1   The file could not be read into a schema (fatal diagnostic)
   2   Command-line misuse; nothing is read, and stdout stays empty
   3   validate found an error-severity finding
-  4   columns or indexes selected no single entity or view; nothing is written to stdout
+  4   columns selected no single entity or view; indexes selected no single entity;
+      nothing is written to stdout
   70  tables, columns, relations or indexes failed internally while generating its output;
       stdout is incomplete
   74  tables, columns, relations or indexes could not write its output (a write error other
@@ -545,15 +546,7 @@ function dispatchView(invocation: ViewInvocation): Promise<number> {
   }
 }
 
-/*
- * `tables`, `columns`, `relations` and `indexes` write through the bounded writer and resolve with their exit
- * code; `inspect` and `validate` keep the synchronous write below. `process.exit()` is never called:
- * a pipe write is asynchronous on POSIX, so exiting early could cut off output that is still queued
- * (§7.2 rule 1).
- * `inspect` and `validate` keep the synchronous write below. `process.exit()` is never called: a
- * pipe write is asynchronous on POSIX, so exiting early could cut off output that is still queued
- * (§7.2 rule 1).
- */
+/** View commands resolve with their writer's exit code; `inspect` and `validate` keep the synchronous write below. */
 const invocation = main(process.argv.slice(2));
 if (invocation.kind === 'result') {
   const result = invocation.result;

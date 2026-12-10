@@ -17,17 +17,19 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { JsonIndexesEnvelope } from '../src/json/index.js';
-import { stage } from './helpers/stage.js';
+import { VERSION } from '../src/index.js';
+import { stage, sha256File } from './helpers/stage.js';
 import {
   IDX_01,
   IDX_01_DOCUMENT,
   T43A_DOCUMENT,
+  T44,
   T44_DOCUMENT,
 } from './helpers/indexes-text-expectations.js';
 import * as enc04 from './fixtures/bytes/enc-04-undecodable.js';
@@ -133,6 +135,112 @@ function readOf(
   return document;
 }
 
+/** The exact failed text block of §9.2 for one file-level fatal (null span renders as `(file)`). */
+function failedTextBlock(code: string, message: string): string {
+  return (
+    '# status: failed\n' +
+    '# indexes: none (status failed)\n' +
+    '# unsupported: 0\n' +
+    '# diagnostics: 1 (fatal 1, error 0, warning 0, info 0)\n' +
+    `#   fatal ${code}: ${message} (file)\n` +
+    '# completeness: none (status failed)\n'
+  );
+}
+
+/** The exact misuse framing of §5.1: exit 2, empty stdout, message + Usage + trailer. */
+function expectMisuse(result: CliResult, message: string): void {
+  expect(result.code).toBe(2);
+  expect(result.stdout).toBe('');
+  expect(result.stderr.startsWith(`a5er: ${message}\n\nUsage:\n`)).toBe(true);
+  expect(result.stderr).toContain('a5er indexes [--format text|json] <file> [<name>]');
+  expect(result.stderr.endsWith(`Run 'a5er --help' for details.\n`)).toBe(true);
+}
+
+/** The exact failed framing of §9.2 in both formats: exit 1, full block, one fatal line. */
+function expectFailedFraming(
+  text: CliResult,
+  json: CliResult,
+  code: string,
+  message: string,
+): void {
+  const line = `a5er: fatal: ${code}: ${message}\n`;
+  expect(text.code).toBe(1);
+  expect(text.stdout).toBe(failedTextBlock(code, message));
+  expect(text.stderr).toBe(line);
+  expect(json.code).toBe(1);
+  const envelope = parseEnvelope(json.stdout);
+  expect(envelope.command).toBe('indexes');
+  expect(envelope.status).toBe('failed');
+  expect(envelope.source).toBeNull();
+  expect(envelope.result).toBeNull();
+  expect(envelope.completeness).toBeNull();
+  expect(envelope.unsupported).toEqual([]);
+  expect(envelope.limits.truncated).toBe(false);
+  expect(envelope.diagnostics).toHaveLength(1);
+  const fatal = envelope.diagnostics[0];
+  if (fatal === undefined) throw new Error(`expected one ${code} diagnostic`);
+  expect(fatal.code).toBe(code);
+  expect(fatal.severity).toBe('fatal');
+  expect(json.stderr).toBe(line);
+}
+
+/** What one destroyed-reader probe observed (mirrors tables R-1: no EPIPE assumption). */
+interface DestroyedReaderResult {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly received: number;
+  readonly stderr: string;
+  readonly destroyedAfterFirstChunk: boolean;
+  readonly timedOut: boolean;
+}
+
+/** Spawn the CLI and destroy its stdout reader after the first `data` chunk. */
+function withDestroyedReader(args: readonly string[]): Promise<DestroyedReaderResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI_PATH, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, TZ: 'UTC', LANG: 'C', LC_ALL: 'C' },
+    });
+    let received = 0;
+    let stderr = '';
+    let destroyed = false;
+    let destroyedAfterFirstChunk = false;
+    let timedOut = false;
+    let settled = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, 20_000);
+    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, signal, received, stderr, destroyedAfterFirstChunk, timedOut });
+    };
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.stdout.on('data', (chunk: Buffer) => {
+      received += chunk.byteLength;
+      if (!destroyed) {
+        destroyed = true;
+        destroyedAfterFirstChunk = true;
+        child.stdout.destroy();
+      }
+    });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    child.on('close', (code, signal) => {
+      finish(code, signal);
+    });
+  });
+}
+
 describe('a5er indexes — mixed spellings (T-11a)', () => {
   it('lists both spellings whole, with both-sources, no V_INDEX_LEGACY_ONLY', async () => {
     await withDocument(IDX_01_DOCUMENT.split('\n'), async (path) => {
@@ -179,51 +287,44 @@ describe('a5er indexes — selection is case-sensitive (T-16)', () => {
 });
 
 describe('a5er indexes — selection failures (T-18)', () => {
-  it('reports none, view, subtype and ambiguous with exit 4 and empty stdout', async () => {
+  it('reports none, view, subtype and ambiguous with exit 4, empty stdout and one exact line', async () => {
     const txt = stage('txt-01');
     const sem05 = stage('sem-05');
-    const sem06 = stage('sem-06');
     const sem08 = stage('sem-08');
     try {
-      for (const format of ['text', 'json'] as const) {
-        const none =
-          format === 'text'
-            ? await runCli(['indexes', txt.path, 'no-such-object'])
-            : await runCli(['indexes', '--format', 'json', txt.path, 'no-such-object']);
-        expect(none.code).toBe(4);
-        expect(none.stdout).toBe('');
-        expect(none.stderr).toContain('no object is named "no-such-object"');
-
-        const view =
-          format === 'text'
-            ? await runCli(['indexes', txt.path, 'active_users'])
-            : await runCli(['indexes', '--format', 'json', txt.path, 'active_users']);
-        expect(view.code).toBe(4);
-        expect(view.stdout).toBe('');
-        expect(view.stderr).toContain('is a view');
-
-        const subtype =
-          format === 'text'
-            ? await runCli(['indexes', sem05.path, 'unknown_membership'])
-            : await runCli(['indexes', '--format', 'json', sem05.path, 'unknown_membership']);
-        expect(subtype.code).toBe(4);
-        expect(subtype.stdout).toBe('');
-        expect(subtype.stderr).toContain('is a subtype');
-
-        const ambiguous =
-          format === 'text'
-            ? await runCli(['indexes', sem08.path, 'twin'])
-            : await runCli(['indexes', '--format', 'json', sem08.path, 'twin']);
-        expect(ambiguous.code).toBe(4);
-        expect(ambiguous.stdout).toBe('');
-        expect(ambiguous.stderr).toContain('objects are named "twin"');
+      const cases: ReadonlyArray<readonly [string, string, string]> = [
+        [txt.path, 'no-such-object', 'a5er: error: no object is named "no-such-object"\n'],
+        [
+          txt.path,
+          'active_users',
+          'a5er: error: "active_users" is a view (section 5); a view declares no indexes\n',
+        ],
+        [
+          sem05.path,
+          'unknown_membership',
+          'a5er: error: "unknown_membership" is a subtype (section 3); a subtype declares no indexes\n',
+        ],
+        [
+          sem08.path,
+          'twin',
+          'a5er: error: 2 objects are named "twin"; candidates are sections 2, 3\n',
+        ],
+      ];
+      for (const [path, name, line] of cases) {
+        for (const format of ['text', 'json'] as const) {
+          const args =
+            format === 'text'
+              ? ['indexes', path, name]
+              : ['indexes', '--format', 'json', path, name];
+          const result = await runCli(args);
+          expect(result.code, `${name} ${format}`).toBe(4);
+          expect(result.stdout, `${name} ${format}`).toBe('');
+          expect(result.stderr, `${name} ${format}`).toBe(line);
+        }
       }
-
-      void sem06;
     } finally {
       txt.cleanup();
       sem05.cleanup();
-      sem06.cleanup();
       sem08.cleanup();
     }
   });
@@ -322,14 +423,51 @@ describe('a5er indexes — JSON key sets (T-28)', () => {
     }
   });
 });
+describe('a5er indexes — the input file is never modified (T-41)', () => {
+  it('leaves the staged input byte- and mtime-identical across text, json, selection and failure', async () => {
+    const staged = stage('txt-01');
+    try {
+      const snapshot = (): { sha256: string; mtimeMs: number } => ({
+        sha256: sha256File(staged.path),
+        mtimeMs: statSync(staged.path).mtimeMs,
+      });
+      const before = snapshot();
+
+      const text = await runCli(['indexes', staged.path]);
+      expect(text.code).toBe(0);
+      expect(text.stdout.startsWith('# status:')).toBe(true);
+
+      const json = await runCli(['indexes', '--format', 'json', staged.path]);
+      expect(json.code).toBe(0);
+      expect(parseEnvelope(json.stdout).command).toBe('indexes');
+
+      const selected = await runCli(['indexes', staged.path, 'users']);
+      expect(selected.code).toBe(0);
+      expect(selected.stdout).toContain('# object:');
+
+      const selectedJson = await runCli(['indexes', '--format', 'json', staged.path, 'users']);
+      expect(selectedJson.code).toBe(0);
+      expect(parseEnvelope(selectedJson.stdout).command).toBe('indexes');
+
+      const failure = await runCli(['indexes', staged.path, 'no-such-object']);
+      expect(failure.code).toBe(4);
+      expect(failure.stdout).toBe('');
+
+      expect(snapshot()).toEqual(before);
+    } finally {
+      staged.cleanup();
+    }
+  });
+});
 
 describe('a5er indexes — exit 0 cases (T-33a)', () => {
-  it('exits 0 for ok, degraded, zero-entity, zero-record and error-degraded', async () => {
+  it('exits 0 for ok, degraded and error-degraded with the expected stderr contract', async () => {
     const txt = stage('txt-01');
     const sem08 = stage('sem-08');
     try {
       const ok = await runCli(['indexes', txt.path]);
       expect(ok.code).toBe(0);
+      expect(ok.stderr).toBe('');
 
       const degraded = await runCli(['indexes', sem08.path]);
       expect(degraded.code).toBe(0);
@@ -339,51 +477,122 @@ describe('a5er indexes — exit 0 cases (T-33a)', () => {
       sem08.cleanup();
     }
   });
+
+  it('exits 0 for whole-diagram zero records with counts and empty stderr', async () => {
+    const sem05 = stage('sem-05');
+    try {
+      const text = await runCli(['indexes', sem05.path]);
+      expect(text.code).toBe(0);
+      expect(text.stderr).toBe('');
+      expect(text.stdout).toContain('# status: ok\n');
+      expect(text.stdout).toContain('# indexes: 0\n');
+      expect(text.stdout).toContain('# entities: 1 (with records 0, without records 1)\n');
+
+      const json = await runCli(['indexes', '--format', 'json', sem05.path]);
+      expect(json.code).toBe(0);
+      expect(json.stderr).toBe('');
+      const envelope = parseEnvelope(json.stdout);
+      expect(envelope.status).toBe('ok');
+      expect(readOf(envelope).result.objects).toEqual({ entity: 1, view: 0, subtype: 1 });
+      expect(readOf(envelope).result.entities).toHaveLength(1);
+    } finally {
+      sem05.cleanup();
+    }
+  });
+
+  it('exits 0 for whole-diagram zero entities with counts and empty stderr', async () => {
+    const lines = [
+      '# A5:ER FORMAT:21',
+      '',
+      '[Manager]',
+      'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+    ];
+    await withDocument(lines, async (path) => {
+      const text = await runCli(['indexes', path]);
+      expect(text.code).toBe(0);
+      expect(text.stderr).toBe('');
+      expect(text.stdout).toContain('# status: ok\n');
+      expect(text.stdout).toContain('# indexes: 0\n');
+      expect(text.stdout).toContain('# entities: 0 (with records 0, without records 0)\n');
+
+      const json = await runCli(['indexes', '--format', 'json', path]);
+      expect(json.code).toBe(0);
+      expect(json.stderr).toBe('');
+      const envelope = parseEnvelope(json.stdout);
+      expect(envelope.status).toBe('ok');
+      expect(readOf(envelope).result.objects).toEqual({ entity: 0, view: 0, subtype: 0 });
+      expect(readOf(envelope).result.entities).toEqual([]);
+    });
+  });
+
+  // Selected-entity zero records needs no new CLI case: the in-process seam in
+  // tests/indexes-command.test.ts already proves a selected record-less entity
+  // exits 0 with `# indexes: 0`, and the T-41 CLI case below re-checks a healthy
+  // selection end to end.
 });
 
 describe('a5er indexes — fatal framing through the CLI (T-33b3)', () => {
-  it('frames E_IO, E_EMPTY_INPUT, E_BINARY_INPUT, E_UNDECODABLE and E_UNRECOGNIZED_DOCUMENT', async () => {
-    const missing = await runCli(['indexes', '/tmp/a5er-indexes-absent-404.a5er']);
-    expect(missing.code).toBe(1);
-    expect(missing.stderr).toContain('E_IO');
+  it('frames every reproducible fatal in both text and JSON with no extra bytes', async () => {
+    const missing = '/tmp/a5er-indexes-absent-404.a5er';
+    expectFailedFraming(
+      await runCli(['indexes', missing]),
+      await runCli(['indexes', '--format', 'json', missing]),
+      'E_IO',
+      'The input could not be read',
+    );
 
     await withDocument([], async (path) => {
-      const empty = await runCli(['indexes', path]);
-      expect(empty.code).toBe(1);
-      expect(empty.stderr).toContain('E_EMPTY_INPUT');
+      expectFailedFraming(
+        await runCli(['indexes', path]),
+        await runCli(['indexes', '--format', 'json', path]),
+        'E_EMPTY_INPUT',
+        'The input is empty',
+      );
     });
 
     await withBytes(Uint8Array.from(hst02.BYTES), async (path) => {
-      const binary = await runCli(['indexes', path]);
-      expect(binary.code).toBe(1);
-      expect(binary.stderr).toContain('E_BINARY_INPUT');
+      expectFailedFraming(
+        await runCli(['indexes', path]),
+        await runCli(['indexes', '--format', 'json', path]),
+        'E_BINARY_INPUT',
+        'The input is binary and cannot be treated as text',
+      );
     });
 
     await withBytes(Uint8Array.from(enc04.BYTES), async (path) => {
-      const undecodable = await runCli(['indexes', path]);
-      expect(undecodable.code).toBe(1);
-      expect(undecodable.stderr).toContain('E_UNDECODABLE');
+      expectFailedFraming(
+        await runCli(['indexes', path]),
+        await runCli(['indexes', '--format', 'json', path]),
+        'E_UNDECODABLE',
+        'No supported encoding decodes the input without loss',
+      );
     });
 
     await withDocument(['plain bytes without a header'], async (path) => {
-      const unrecognized = await runCli(['indexes', path]);
-      expect(unrecognized.code).toBe(1);
-      expect(unrecognized.stderr).toContain('E_UNRECOGNIZED_DOCUMENT');
+      expectFailedFraming(
+        await runCli(['indexes', path]),
+        await runCli(['indexes', '--format', 'json', path]),
+        'E_UNRECOGNIZED_DOCUMENT',
+        'The input contains no recognised section header',
+      );
     });
   });
 });
 
 describe('a5er indexes — FIFO (T-33b4)', () => {
   const FIFO_SUPPORTED = process.platform !== 'win32';
-  it.skipIf(!FIFO_SUPPORTED)('refuses a FIFO with E_NOT_A_FILE and exit 1', async () => {
+  it.skipIf(!FIFO_SUPPORTED)('refuses a FIFO with the exact E_NOT_A_FILE framing', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'a5er-indexes-fifo-'));
     try {
       const fifo = join(directory, 'in.a5er');
       const { execFileSync } = await import('node:child_process');
       execFileSync('mkfifo', [fifo]);
-      const result = await runCli(['indexes', fifo]);
-      expect(result.code).toBe(1);
-      expect(result.stderr).toContain('E_NOT_A_FILE');
+      expectFailedFraming(
+        await runCli(['indexes', fifo]),
+        await runCli(['indexes', '--format', 'json', fifo]),
+        'E_NOT_A_FILE',
+        'The input is not a regular file',
+      );
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -401,17 +610,22 @@ describe('a5er indexes — misuse through the shared scanner (T-33c2)', () => {
       ],
     ];
     for (const [args, message] of cases) {
-      const result = await runCli(args);
-      expect(result.code).toBe(2);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toContain(`a5er: ${message}`);
-      expect(result.stderr).toContain('Usage:');
+      expectMisuse(await runCli(args), message);
     }
   });
 });
 
 describe('a5er indexes — scanner behaviour (T-34)', () => {
   it('inherits placement, conflict, =/--, help/version and empty-name rules', async () => {
+    const help = await runCli(['--help']);
+    expect(help.code).toBe(0);
+    expect(help.stderr).toBe('');
+    expect(help.stdout).toContain('a5er indexes [--format text|json] <file> [<name>]');
+    expect(help.stdout).toContain(
+      'columns selected no single entity or view; indexes selected no single entity;',
+    );
+    const versionBody = `${VERSION}\n`;
+
     await withDocument(IDX_01_DOCUMENT.split('\n'), async (path) => {
       const before = await runCli(['--format', 'json', 'indexes', path]);
       expect(before.code).toBe(0);
@@ -420,25 +634,60 @@ describe('a5er indexes — scanner behaviour (T-34)', () => {
       expect(after.code).toBe(0);
       expect(after.stdout).toBe(before.stdout);
 
-      const conflict = await runCli(['indexes', '--format', 'json', '--format', 'text', path]);
-      expect(conflict.code).toBe(2);
-      expect(conflict.stdout).toBe('');
-      expect(conflict.stderr).toContain('conflicting --format values');
+      expectMisuse(
+        await runCli(['indexes', '--format', 'json', '--format', 'text', path]),
+        'conflicting --format values "json" and "text"',
+      );
 
-      const bad = await runCli(['indexes', '--format', '--help', path]);
-      expect(bad.code).toBe(2);
+      expectMisuse(
+        await runCli(['indexes', '--format']),
+        '--format requires a value (text or json)',
+      );
 
-      const equals = await runCli(['--format=json', 'indexes', path]);
-      expect(equals.code).toBe(2);
+      expectMisuse(
+        await runCli(['indexes', '--format', 'xml', 'x']),
+        'unsupported --format value "xml"; supported values are text and json',
+      );
 
-      const dashdash = await runCli(['indexes', '--', path]);
-      expect(dashdash.code).toBe(2);
+      expectMisuse(
+        await runCli(['indexes', '--format', '--help', path]),
+        'unsupported --format value "--help"; supported values are text and json',
+      );
+
+      expectMisuse(
+        await runCli(['--format=json', 'indexes', path]),
+        'unknown option "--format=json"',
+      );
+
+      expectMisuse(await runCli(['indexes', '--', path]), 'unknown option "--"');
+
+      expectMisuse(await runCli(['indexes', path, '-x']), 'unknown option "-x"');
+
+      expectMisuse(await runCli(['--help', 'indexes', '-x']), 'unknown option "-x"');
+
+      expectMisuse(await runCli(['indexes', '-x', '--help', path]), 'unknown option "-x"');
 
       const helpBeats = await runCli(['--help', '--format', 'json', 'indexes', path]);
       expect(helpBeats.code).toBe(0);
+      expect(helpBeats.stderr).toBe('');
+      expect(helpBeats.stdout).toBe(help.stdout);
 
-      const misuseBeats = await runCli(['indexes', '-x', '--help', path]);
-      expect(misuseBeats.code).toBe(2);
+      const helpBeatsVersion = await runCli(['--help', '--version']);
+      expect(helpBeatsVersion.code).toBe(0);
+      expect(helpBeatsVersion.stderr).toBe('');
+      expect(helpBeatsVersion.stdout).toBe(help.stdout);
+
+      const shortHelp = await runCli(['-h']);
+      expect(shortHelp.code).toBe(0);
+      expect(shortHelp.stderr).toBe('');
+      expect(shortHelp.stdout).toBe(help.stdout);
+
+      for (const args of [['-v'], ['--version']] as const) {
+        const result = await runCli([...args]);
+        expect(result.code).toBe(0);
+        expect(result.stderr).toBe('');
+        expect(result.stdout).toBe(versionBody);
+      }
 
       const emptyName = await runCli(['indexes', path, '']);
       expect(emptyName.code).toBe(4);
@@ -466,32 +715,65 @@ describe('a5er indexes — fatal read wins over selection (T-35)', () => {
 describe('a5er indexes — real-pipe EPIPE supplementary (T-36b)', () => {
   const POSIX = process.platform !== 'win32';
   it.skipIf(!POSIX)(
-    'keeps the read code without a stack trace when the reader closes early',
+    'keeps the read code and the exact diagnostic line when the reader closes early',
     async () => {
-      const staged = stage('txt-01');
-      try {
-        const child = spawn(process.execPath, [CLI_PATH, 'indexes', staged.path], {
-          env: { ...process.env, TZ: 'UTC', LANG: 'C', LC_ALL: 'C' },
-        });
-        let stdoutClosed = false;
-        child.stdout.on('data', () => {
-          if (!stdoutClosed) {
-            stdoutClosed = true;
-            child.stdout.destroy();
-          }
-        });
-        const stderrChunks: Buffer[] = [];
-        child.stderr.on('data', (chunk) => stderrChunks.push(Buffer.from(chunk)));
-        const code: number = await new Promise((resolve) => {
-          child.on('close', (c) => resolve(c ?? 0));
-        });
-        expect([0, 1]).toContain(code);
-        const stderr = Buffer.concat(stderrChunks).toString('utf8');
-        expect(stderr).not.toContain('at ');
-      } finally {
-        staged.cleanup();
+      // A duplicate-name error document whose text output well exceeds pipe capacity:
+      // 15000 indexed entities plus one duplicated name, so the read code is 0
+      // and the only stderr line is the V_DUPLICATE_OBJECT_NAME error.
+      const lines = [
+        '\uFEFF# A5:ER FORMAT:21',
+        '',
+        '[Manager]',
+        'PageInfo="Main",3,"A4Landscape","$FFFFFF"',
+        '',
+      ];
+      for (let i = 0; i < 15000; i += 1) {
+        lines.push(
+          '[Entity]',
+          `PName="big_${i}"`,
+          'Field="col","c1","Integer","NOT NULL",0,"","",$FFFFFFFF,""',
+          `IndexInfo="ix_${i}",1,"c1",""`,
+          'Position="Main",10,10',
+          '',
+        );
       }
+      const field = 'Field="col","c1","Integer","NOT NULL",0,"","",$FFFFFFFF,""';
+      lines.push(
+        '[Entity]',
+        'PName="dup"',
+        field,
+        'IndexInfo="dup_a",1,"c1",""',
+        'Position="Main",20,20',
+        '',
+      );
+      lines.push(
+        '[Entity]',
+        'PName="dup"',
+        field,
+        'IndexInfo="dup_b",1,"c1",""',
+        'Position="Main",30,30',
+      );
+      const dupLine = lines.indexOf('PName="dup"', lines.indexOf('PName="dup"') + 1) + 1;
+      const expectedD = `a5er: error: V_DUPLICATE_OBJECT_NAME: Two objects declare the same physical name (line ${dupLine})\n`;
+      await withDocument(lines, async (path) => {
+        const full = await runCli(['indexes', path]);
+        expect(full.code).toBe(0);
+        expect(full.stderr).toBe(expectedD);
+        const fullBytes = Buffer.byteLength(full.stdout, 'utf8');
+        expect(fullBytes).toBeGreaterThan(1048576);
+
+        const observed = await withDestroyedReader(['indexes', path]);
+        expect(observed.timedOut).toBe(false);
+        expect(observed.signal).toBeNull();
+        expect(observed.code).toBe(full.code);
+        expect(observed.received).toBeGreaterThan(0);
+        expect(observed.received).toBeLessThanOrEqual(fullBytes);
+        expect(observed.destroyedAfterFirstChunk).toBe(true);
+        expect(observed.stderr).toBe(expectedD);
+        expect(observed.stderr).not.toContain('at ');
+      });
     },
+    120_000,
   );
 });
 
@@ -531,7 +813,6 @@ describe('a5er indexes — K/K+1 boundary through the real dispatch (T-39e)', ()
     };
     const ceiling = record.ceilings.indexColumnCountUpperBound;
     expect(record.profile).toBe('indexes');
-    expect(ceiling).toBe(100000);
 
     const head = [
       '# A5:ER FORMAT:21',
@@ -571,8 +852,8 @@ describe('a5er indexes — K/K+1 boundary through the real dispatch (T-39e)', ()
       }
       return total;
     };
-    expect(countObserved(kText)).toBe(100000);
-    expect(countObserved(k1Text)).toBe(100001);
+    expect(countObserved(kText)).toBe(ceiling);
+    expect(countObserved(k1Text)).toBe(ceiling + 1);
 
     expect(Buffer.byteLength(kText, 'utf8')).toBe(880119);
     expect(Buffer.byteLength(k1Text, 'utf8')).toBe(880126);
@@ -622,7 +903,12 @@ describe('a5er indexes — K/K+1 boundary through the real dispatch (T-39e)', ()
 
       const k1TextResult = await runCliLarge(['indexes', k1Path]);
       expect(k1TextResult.code).toBe(1);
-      expect(k1TextResult.stdout).toContain('# status: failed');
+      expect(k1TextResult.stdout).toBe(
+        failedTextBlock(
+          'E_LIMIT_BUDGET',
+          'The input would need more work than the processing budget allows',
+        ),
+      );
       expect(k1TextResult.stderr).toBe(
         'a5er: fatal: E_LIMIT_BUDGET: The input would need more work than the processing budget allows\n',
       );
@@ -643,8 +929,8 @@ describe('a5er indexes — K/K+1 boundary through the real dispatch (T-39e)', ()
       expect(fatal.code).toBe('E_LIMIT_BUDGET');
       expect(fatal.severity).toBe('fatal');
       expect(fatal.details['counter']).toBe('indexColumnCountUpperBound');
-      expect(fatal.details['observed']).toBe(100001);
-      expect(fatal.details['ceiling']).toBe(100000);
+      expect(fatal.details['observed']).toBe(ceiling + 1);
+      expect(fatal.details['ceiling']).toBe(ceiling);
       expect(fatal.construct).toBe('Source');
       expect(fatal.span).toBeNull();
       expect(k1JsonResult.stderr).toBe(
@@ -659,21 +945,23 @@ describe('a5er indexes — K/K+1 boundary through the real dispatch (T-39e)', ()
 describe('a5er indexes — no file text in stderr (T-43a)', () => {
   it('prints only the duplicate-name error to stderr in both formats', async () => {
     await withDocument(T43A_DOCUMENT.split('\n'), async (path) => {
-      for (const format of ['text', 'json'] as const) {
-        const args = format === 'text' ? ['indexes', path] : ['indexes', '--format', 'json', path];
-        const result = await runCli(args);
-        expect(result.code).toBe(0);
-        expect(result.stderr).toBe(
-          'a5er: error: V_DUPLICATE_OBJECT_NAME: Two objects declare the same physical name (line 13)\n',
-        );
-        expect(result.stderr).not.toContain('FM_');
-        const jsonArgs = ['indexes', '--format', 'json', path];
-        const jsonResult = await runCli(jsonArgs);
-        const envelope = parseEnvelope(jsonResult.stdout);
-        for (const diagnostic of envelope.diagnostics) {
-          expect(JSON.stringify(diagnostic)).not.toContain('FM_');
-          expect(diagnostic.message).not.toContain('FM_');
-        }
+      const textResult = await runCli(['indexes', path]);
+      expect(textResult.code).toBe(0);
+      expect(textResult.stderr).toBe(
+        'a5er: error: V_DUPLICATE_OBJECT_NAME: Two objects declare the same physical name (line 13)\n',
+      );
+      expect(textResult.stderr).not.toContain('FM_');
+
+      const jsonResult = await runCli(['indexes', '--format', 'json', path]);
+      expect(jsonResult.code).toBe(0);
+      expect(jsonResult.stderr).toBe(
+        'a5er: error: V_DUPLICATE_OBJECT_NAME: Two objects declare the same physical name (line 13)\n',
+      );
+      expect(jsonResult.stderr).not.toContain('FM_');
+      const envelope = parseEnvelope(jsonResult.stdout);
+      for (const diagnostic of envelope.diagnostics) {
+        expect(JSON.stringify(diagnostic)).not.toContain('FM_');
+        expect(diagnostic.message).not.toContain('FM_');
       }
     });
   });
@@ -694,25 +982,194 @@ describe('a5er indexes — argv echo is distinguished (T-43b)', () => {
 describe('a5er indexes — marker placement (T-44)', () => {
   it('keeps each marker to its allowed JSON, text and stderr paths', async () => {
     await withDocument(T44_DOCUMENT.split('\n'), async (path) => {
-      const jsonResult = await runCli(['indexes', '--format', 'json', path]);
-      expect(jsonResult.code).toBe(0);
-      const envelope = parseEnvelope(jsonResult.stdout);
-      const text = JSON.stringify(envelope);
-      expect(text).toContain('NAME_M1');
-      expect(text).toContain('COL_M2');
-      expect(text).toContain('LEGN_M4');
-      expect(text).toContain('IXOP_M5');
-      expect(text).toContain('LEGL_M8');
-      expect(
-        envelope.diagnostics.map((d: { message: string }) => d.message).join('\n'),
-      ).not.toContain('VIEWIX_M6');
-
       const textResult = await runCli(['indexes', path]);
       expect(textResult.code).toBe(0);
       expect(textResult.stderr).toBe('');
-      expect(textResult.stdout).toContain('ENT_M0');
-      expect(textResult.stdout).not.toContain('VIEWIX_M6');
-      expect(textResult.stdout).not.toContain('SUBIX_M7');
+      expect(textResult.stdout).toBe(T44);
+
+      const jsonResult = await runCli(['indexes', '--format', 'json', path]);
+      expect(jsonResult.code).toBe(0);
+      expect(jsonResult.stderr).toBe('');
+      const envelope = parseEnvelope(jsonResult.stdout);
+      expect(envelope.command).toBe('indexes');
+      expect(envelope.status).toBe('degraded');
+      const result = readOf(envelope).result;
+      expect(result.objects).toEqual({ entity: 2, view: 1, subtype: 1 });
+      expect(result.entities.map((entity) => entity.pname)).toEqual(['ENT_M0', 'ENT_L']);
+      expect(result.entities.map((entity) => entity.span)).toEqual([
+        { sectionIndex: 2, startLine: 7, endLine: 7, keyLine: 7 },
+        { sectionIndex: 3, startLine: 15, endLine: 15, keyLine: 15 },
+      ]);
+      expect(result.summary).toEqual({
+        entities: 2,
+        withRecords: 2,
+        withoutRecords: 0,
+        withBothSources: 1,
+        records: { canonical: 1, legacy: 2, legacyOptions: 1 },
+        unrecognised: {
+          records: 0,
+          uniquenessUnknown: 0,
+          legacyUnrecognised: 0,
+          shortIndexInfo: 0,
+          longIndexInfo: 0,
+        },
+      });
+      expect(envelope.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'V_INDEX_LEGACY_ONLY',
+        'V_VIEW_COLUMNS_UNKNOWN',
+        'S_UNKNOWN_KEY',
+        'V_UNSUPPORTED_SUBTYPE_MEMBERSHIP',
+        'S_UNKNOWN_KEY',
+      ]);
+      expect(envelope.unsupported.map((entry) => entry.kind)).toEqual([
+        'unknown-key',
+        'subtype-membership',
+        'unknown-key',
+      ]);
+      expect(envelope.unsupported.map((entry) => entry.raw)).toEqual([
+        'IndexInfo="VIEWIX_M6",0,"COL_M2","VIEWOPT_M6"',
+        '[Subtype]',
+        'Index=SUBIX_M7=0,COL_M2',
+      ]);
+      expect(envelope.unsupported.map((entry) => entry.span)).toEqual([
+        { sectionIndex: 4, startLine: 23, endLine: 23, keyLine: 23 },
+        { sectionIndex: 5, startLine: 26, endLine: 26, keyLine: 26 },
+        { sectionIndex: 5, startLine: 30, endLine: 30, keyLine: 30 },
+      ]);
+      expect(envelope.completeness).toEqual({
+        sections: { total: 5, parsed: 5, preservedRaw: 0, unknown: 0 },
+        keys: { total: 21, parsed: 19, preservedRaw: 2 },
+        lines: { total: 32, accounted: 32, dropped: 0 },
+        dropped: 0,
+      });
+
+      const entM0 = result.entities[0];
+      const entL = result.entities[1];
+      if (entM0 === undefined || entL === undefined) throw new Error('expected two entities');
+      expect(entM0.pname).toBe('ENT_M0');
+      expect(entL.pname).toBe('ENT_L');
+      expect(entM0.indexes.primarySource).toBe('canonical');
+      expect(entL.indexes.primarySource).toBe('canonical');
+      const canonical = entM0.indexes.canonical[0];
+      if (canonical === undefined) throw new Error('expected one canonical record');
+      expect(canonical.name.value).toBe('NAME_M1');
+      expect(canonical.name.raw).toBe('"NAME_M1"');
+      expect(canonical.raw).toBe('"NAME_M1",1,"COL_M2","OPT_M3\\qX"');
+      expect(canonical.columns.map((column) => column.value)).toEqual(['COL_M2']);
+      expect(canonical.columns.map((column) => column.raw)).toEqual(['COL_M2']);
+      expect(canonical.option.value).toBe("OPT_M3'X");
+      expect(canonical.option.raw).toBe('"OPT_M3\\qX"');
+      expect(canonical.role).toBe('primary');
+      expect(canonical.span).toEqual({ sectionIndex: 2, startLine: 9, endLine: 9, keyLine: 9 });
+      const legacy = entM0.indexes.legacy[0];
+      if (legacy === undefined) throw new Error('expected one legacy record');
+      expect(legacy.name?.value).toBe('LEGN_M4');
+      expect(legacy.name?.raw).toBe('LEGN_M4');
+      expect(legacy.payload.value).toBe('LEGN_M4=0,COL_M2');
+      expect(legacy.payload.raw).toBe('LEGN_M4=0,COL_M2');
+      expect(legacy.raw).toBe('LEGN_M4=0,COL_M2');
+      expect(legacy.role).toBe('compatibility');
+      expect(legacy.span).toEqual({ sectionIndex: 2, startLine: 10, endLine: 10, keyLine: 10 });
+      const legacyOption = entM0.indexes.legacyOptions[0];
+      if (legacyOption === undefined) throw new Error('expected one legacy option');
+      expect(legacyOption.payload.value).toBe('IXOP_M5');
+      expect(legacyOption.payload.raw).toBe('IXOP_M5');
+      expect(legacyOption.raw).toBe('IXOP_M5');
+      expect(legacyOption.role).toBe('compatibility');
+      expect(legacyOption.span).toEqual({
+        sectionIndex: 2,
+        startLine: 11,
+        endLine: 11,
+        keyLine: 11,
+      });
+      const entLegacy = entL.indexes.legacy[0];
+      if (entLegacy === undefined) throw new Error('expected one legacy record');
+      expect(entLegacy.name?.value).toBe('LEGL_M8');
+      expect(entLegacy.payload.value).toBe('LEGL_M8=0,COL_M2');
+      expect(entLegacy.span).toEqual({ sectionIndex: 3, startLine: 17, endLine: 17, keyLine: 17 });
+
+      const finding = envelope.diagnostics[3];
+      if (finding === undefined) throw new Error('expected the fourth diagnostic');
+      expect(finding.code).toBe('V_INDEX_LEGACY_ONLY');
+      expect(finding.details['object']).toBe('ENT_L');
+      expect(finding.span).toEqual({ sectionIndex: 3, startLine: 17, endLine: 17, keyLine: 17 });
+
+      const forbiddenInResult = JSON.stringify(result);
+      for (const marker of ['VIEWIX_M6', 'VIEWOPT_M6', 'SUBIX_M7']) {
+        expect(forbiddenInResult).not.toContain(marker);
+      }
+      const diagnosticsText = JSON.stringify(envelope.diagnostics);
+      for (const marker of ['NAME_M1', 'VIEWIX_M6', 'VIEWOPT_M6', 'SUBIX_M7', 'ENT_M0']) {
+        expect(diagnosticsText).not.toContain(marker);
+      }
+      expect(JSON.stringify(entM0.indexes.legacy)).not.toContain('NAME_M1');
+      expect(JSON.stringify(entM0.indexes.legacyOptions)).not.toContain('NAME_M1');
+      expect(JSON.stringify(envelope.unsupported)).not.toContain('NAME_M1');
+      expect(JSON.stringify(entL)).not.toContain('NAME_M1');
+      expect(JSON.stringify(envelope.diagnostics)).not.toContain('COL_M2');
+      expect(
+        JSON.stringify({
+          legacy: entM0.indexes.legacy,
+          options: entM0.indexes.legacyOptions,
+          unsupported: envelope.unsupported,
+          diagnostics: envelope.diagnostics,
+        }),
+      ).not.toContain('OPT_M3');
+      expect(canonical.option.value.includes('\\')).toBe(false);
+      expect(
+        JSON.stringify({
+          canonical: entM0.indexes.canonical,
+          options: entM0.indexes.legacyOptions,
+          second: entL,
+          unsupported: envelope.unsupported,
+          diagnostics: envelope.diagnostics,
+        }),
+      ).not.toContain('LEGN_M4');
+      expect(
+        JSON.stringify({
+          canonical: entM0.indexes.canonical,
+          legacy: entM0.indexes.legacy,
+          unsupported: envelope.unsupported,
+          diagnostics: envelope.diagnostics,
+        }),
+      ).not.toContain('IXOP_M5');
+      expect(
+        JSON.stringify({
+          first: entM0,
+          unsupported: envelope.unsupported,
+          diagnostics: envelope.diagnostics,
+        }),
+      ).not.toContain('LEGL_M8');
+      expect(JSON.stringify(envelope.unsupported)).not.toContain('ENT_M0');
+      expect(JSON.stringify(envelope.unsupported)).not.toContain('ENT_L');
+
+      const messages = envelope.diagnostics.map((diagnostic) => diagnostic.message);
+      for (const marker of [
+        'NAME_M1',
+        'COL_M2',
+        'OPT_M3',
+        'LEGN_M4',
+        'IXOP_M5',
+        'LEGL_M8',
+        'VIEWIX_M6',
+        'VIEWOPT_M6',
+        'SUBIX_M7',
+        'ENT_M0',
+        'ENT_L',
+        'v_m6',
+        's_m7',
+      ]) {
+        expect(messages.join('\n')).not.toContain(marker);
+      }
+      const viewHolder = envelope.diagnostics[4];
+      if (viewHolder === undefined) throw new Error('expected the view diagnostic');
+      expect(viewHolder.details['view']).toBe('v_m6');
+      const subtypeHolder = envelope.diagnostics[6];
+      if (subtypeHolder === undefined) throw new Error('expected the subtype diagnostic');
+      expect(subtypeHolder.details['subtype']).toBe('s_m7');
     });
   });
 });
@@ -728,15 +1185,104 @@ describe('a5er indexes — example C end to end (T-46)', () => {
       expect(jsonResult.code).toBe(0);
       const envelope = parseEnvelope(jsonResult.stdout);
       expect(envelope.status).toBe('degraded');
-      expect(readOf(envelope).result.summary.records).toEqual({
-        canonical: 3,
-        legacy: 2,
-        legacyOptions: 1,
+      expect(envelope.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+        'S_LEGACY_KEY',
+        'S_LEGACY_KEY',
+        'S_DUPLICATE_KEY',
+        'S_LEGACY_KEY',
+      ]);
+      expect(envelope.diagnostics.map((diagnostic) => diagnostic.span?.startLine ?? null)).toEqual([
+        14, 15, 16, 16,
+      ]);
+      expect(envelope.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain(
+        'V_INDEX_LEGACY_ONLY',
+      );
+      const result = readOf(envelope).result;
+      expect(result.objects).toEqual({ entity: 2, view: 0, subtype: 0 });
+      expect(result.entities.map((entity) => [entity.pname, entity.sectionIndex])).toEqual([
+        ['t_one', 2],
+        ['t_two', 3],
+      ]);
+      const tOne = result.entities[0];
+      const tTwo = result.entities[1];
+      if (tOne === undefined || tTwo === undefined) throw new Error('expected two entities');
+      expect(tTwo.indexes).toEqual({
+        canonical: [],
+        legacy: [],
+        legacyOptions: [],
+        primarySource: 'canonical',
       });
-      expect(readOf(envelope).result.summary.withBothSources).toBe(1);
-      const codes = envelope.diagnostics.map((d: { code: string }) => d.code);
-      expect(codes.filter((c: string) => c === 'S_LEGACY_KEY')).toHaveLength(3);
-      expect(codes).toContain('S_DUPLICATE_KEY');
+      expect(tOne.indexes.primarySource).toBe('canonical');
+      const ixA = tOne.indexes.canonical[0];
+      if (ixA === undefined) throw new Error('expected three canonical records');
+      expect(ixA.name.value).toBe('ix_a');
+      expect(ixA.uniqueness?.value).toBe('unique');
+      expect(ixA.uniquenessToken).toBe('1');
+      expect(ixA.columns.map((column) => column.value)).toEqual(['c1', 'c2']);
+      expect(ixA.option.value).toBe('WITH (x=1)');
+      expect(ixA.option.raw).toBe('"WITH (x=1)"');
+      expect(ixA.option.origin).toBe('declared');
+      expect(ixA.elementsSeen).toBe(4);
+      expect(ixA.role).toBe('primary');
+      expect(ixA.span.keyLine).toBe(11);
+      const ixB = tOne.indexes.canonical[1];
+      if (ixB === undefined) throw new Error('expected three canonical records');
+      expect(ixB.name.value).toBe('ix_b');
+      expect(ixB.uniqueness).toBeNull();
+      expect(ixB.uniquenessToken).toBe('7');
+      expect(ixB.columns.map((column) => column.value)).toEqual(['c3']);
+      expect(ixB.option.origin).toBe('declared');
+      expect(ixB.option.raw).toBe('""');
+      expect(ixB.elementsSeen).toBe(4);
+      expect(ixB.role).toBe('primary');
+      expect(ixB.span.keyLine).toBe(12);
+      const ixC = tOne.indexes.canonical[2];
+      if (ixC === undefined) throw new Error('expected three canonical records');
+      expect(ixC.name.value).toBe('ix_c');
+      expect(ixC.uniqueness?.value).toBe('non-unique');
+      expect(ixC.columns).toEqual([]);
+      expect(ixC.option).toEqual({ value: '', origin: 'defaulted', raw: '', span: null });
+      expect(ixC.elementsSeen).toBe(2);
+      expect(ixC.role).toBe('primary');
+      expect(ixC.span.keyLine).toBe(13);
+      const legacy = tOne.indexes.legacy[0];
+      if (legacy === undefined) throw new Error('expected two legacy records');
+      expect(legacy.shape).toBe('observed');
+      expect(legacy.name?.value).toBe('ix_old');
+      expect(legacy.uniqueness?.value).toBe('non-unique');
+      expect(legacy.columns.map((column) => column.value)).toEqual(['c1']);
+      expect(legacy.payload.value).toBe('ix_old=0,c1');
+      expect(legacy.role).toBe('compatibility');
+      expect(legacy.span.keyLine).toBe(14);
+      const unrecognised = tOne.indexes.legacy[1];
+      if (unrecognised === undefined) throw new Error('expected two legacy records');
+      expect(unrecognised.shape).toBe('unrecognised');
+      expect(unrecognised.name).toBeNull();
+      expect(unrecognised.uniqueness).toBeNull();
+      expect(unrecognised.columns).toEqual([]);
+      expect(unrecognised.payload.value).toBe('not-a-known-shape');
+      expect(unrecognised.role).toBe('compatibility');
+      expect(unrecognised.span.keyLine).toBe(16);
+      const option = tOne.indexes.legacyOptions[0];
+      if (option === undefined) throw new Error('expected one legacy option');
+      expect(option.shape).toBe('undocumented');
+      expect(option.payload.value).toBe('IXOP_MARKER');
+      expect(option.role).toBe('compatibility');
+      expect(option.span.keyLine).toBe(15);
+      expect(result.summary).toEqual({
+        entities: 2,
+        withRecords: 1,
+        withoutRecords: 1,
+        withBothSources: 1,
+        records: { canonical: 3, legacy: 2, legacyOptions: 1 },
+        unrecognised: {
+          records: 3,
+          uniquenessUnknown: 1,
+          legacyUnrecognised: 1,
+          shortIndexInfo: 1,
+          longIndexInfo: 0,
+        },
+      });
     });
   });
 });
