@@ -1,17 +1,15 @@
 /**
- * Enable guard for the dark `indexes` command (WU-6, T-39c guard half).
+ * Enable guard for the `indexes` command (WU-6, T-39c guard half; WU-8 registered).
  *
- * All registered states use injected inputs only; the real table is never given
- * an `indexes` entry. The production assertion at the end runs the guard over the
- * real imports and must pass while the command stays dark.
+ * All nine states use injected inputs; the production assertion at the end runs the guard over the
+ * real imports (`COMMAND_TABLE`, `DEFAULT_RESOURCE_BUDGETS`, the approved record file and the real
+ * report reader) and must pass with zero violations now that the command is registered.
  */
-
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { withResourceBudget } from '../src/budget/index.js';
 import type { ResourceBudget } from '../src/budget/index.js';
 import { COMMAND_TABLE, resolveCommand } from '../src/commands.js';
-import type { ViewCommandName } from '../src/commands.js';
 import { DEFAULT_RESOURCE_BUDGETS } from '../src/budget/index.js';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -404,48 +402,48 @@ describe('indexes enable guard — defects fail closed', () => {
   });
 });
 
-describe('indexes enable guard — production configuration while dark', () => {
-  it('passes over the real table and defaults with no record file', () => {
-    let readCalls = 0;
-    const violations = indexesEnableViolations({
-      table: COMMAND_TABLE,
-      defaults: DEFAULT_RESOURCE_BUDGETS,
-      record: undefined,
-      readReportBytes: (): Uint8Array => {
-        readCalls += 1;
-        throw new Error('must not read while dark');
-      },
-    });
-    expect(violations).toEqual([]);
-    expect(readCalls).toBe(0);
-    expect((COMMAND_TABLE as unknown as Record<string, unknown>)['indexes']).toBeUndefined();
-    expect(
-      (DEFAULT_RESOURCE_BUDGETS as unknown as Record<string, unknown>)['indexes'],
-    ).toBeUndefined();
-    expect(resolveCommand('indexes' as unknown as ViewCommandName) as unknown).toBeUndefined();
-  });
-
-  it('loads the real record file path: ENOENT is absent, nothing else is healthy', () => {
+describe('indexes enable guard — production configuration (registered, WU-8)', () => {
+  it('passes over the real table and defaults with the approved record', () => {
     const load = loadIndexesRecordFile();
-    if (load.status === 'unreadable') {
-      // Any non-ENOENT read failure is never the healthy absent state: fail loudly.
-      throw load.error;
+    if (load.status !== 'present') {
+      throw new Error('approved indexes record file must be present after WU-7');
     }
-    // The real table, real defaults, real record, and real report reader: absent
-    // today, so the guard passes without reading any report; a registered real
-    // setup reaches the report digest comparison through this same structure.
     let readCalls = 0;
     const violations = indexesEnableViolations({
       table: COMMAND_TABLE,
       defaults: DEFAULT_RESOURCE_BUDGETS,
-      record: load.status === 'present' ? load.text : undefined,
+      record: load.text,
       readReportBytes: (report): Uint8Array => {
         readCalls += 1;
         return readRepositoryReportBytes(report);
       },
     });
     expect(violations).toEqual([]);
-    expect(readCalls).toBe(0);
+    expect(readCalls).toBe(1);
+    expect(COMMAND_TABLE.indexes).toBeDefined();
+    expect(DEFAULT_RESOURCE_BUDGETS.indexes).toBe(COMMAND_TABLE.indexes.budget);
+    expect(resolveCommand('indexes')).toBe(COMMAND_TABLE.indexes);
+  });
+
+  it('loads the real record file and passes with the real report digest', () => {
+    const load = loadIndexesRecordFile();
+    if (load.status !== 'present') {
+      throw new Error('approved indexes record file must be present after WU-7');
+    }
+    // The real table, real defaults, real record, and real report reader: registered,
+    // so the guard reaches the report digest comparison through this same structure.
+    let readCalls = 0;
+    const violations = indexesEnableViolations({
+      table: COMMAND_TABLE,
+      defaults: DEFAULT_RESOURCE_BUDGETS,
+      record: load.text,
+      readReportBytes: (report): Uint8Array => {
+        readCalls += 1;
+        return readRepositoryReportBytes(report);
+      },
+    });
+    expect(violations).toEqual([]);
+    expect(readCalls).toBe(1);
   });
 
   it('reads the real repository report path with raw bytes and no newline conversion', () => {

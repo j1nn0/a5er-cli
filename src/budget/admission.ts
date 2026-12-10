@@ -167,7 +167,11 @@ export type ResourceBudget = EnvelopeResourceBudget | TablesResourceBudget | Ind
  * caller does with the export.
  */
 export const DEFAULT_RESOURCE_BUDGETS = Object.freeze<
-  Readonly<{ envelope: EnvelopeResourceBudget; tables: TablesResourceBudget }>
+  Readonly<{
+    envelope: EnvelopeResourceBudget;
+    tables: TablesResourceBudget;
+    indexes: IndexesResourceBudget;
+  }>
 >({
   envelope: Object.freeze<EnvelopeResourceBudget>({
     profile: 'envelope',
@@ -182,6 +186,14 @@ export const DEFAULT_RESOURCE_BUDGETS = Object.freeze<
     relationColumnCountUpperBound: 32_768,
     entityFieldOccurrences: 500_000,
     contentLineOccurrences: 1_000_000,
+  }),
+  indexes: Object.freeze<IndexesResourceBudget>({
+    profile: 'indexes',
+    composedColumnsUpperBound: 4_194_304,
+    relationColumnCountUpperBound: 32_768,
+    entityFieldOccurrences: 500_000,
+    contentLineOccurrences: 1_000_000,
+    indexColumnCountUpperBound: 100_000,
   }),
 });
 

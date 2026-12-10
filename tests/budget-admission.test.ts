@@ -35,6 +35,7 @@
  * and an observation one past it are decided without a file.
  */
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type {
   Admission,
@@ -236,10 +237,11 @@ describe('admission — the defaults this build applies', () => {
     expect(TABLES_CONTENT_CEILING).toBe(1_000_000);
   });
 
-  it('leaves ΣL² off the tables profile structurally, not as a large ceiling', () => {
+  it('leaves ΣL² off the tables and indexes profiles structurally, not as a large ceiling', () => {
     expect('relationValueLengthSquares' in DEFAULT_RESOURCE_BUDGETS.tables).toBe(false);
-    // Five keys per profile — the discriminant plus four ceilings — and eight ceilings in all. The
-    // exact member sets are the contract this unit extends; the envelope profile gained nothing.
+    expect('relationValueLengthSquares' in DEFAULT_RESOURCE_BUDGETS.indexes).toBe(false);
+    // Five keys for tables, six for indexes — the discriminant plus ceilings — and the envelope profile gained nothing.
+    // The exact member sets are the contract this unit extends.
     expect('relationColumnCountUpperBound' in DEFAULT_RESOURCE_BUDGETS.envelope).toBe(false);
     expect(Object.keys(DEFAULT_RESOURCE_BUDGETS.tables).sort()).toEqual([
       'composedColumnsUpperBound',
@@ -255,19 +257,27 @@ describe('admission — the defaults this build applies', () => {
       'profile',
       'relationValueLengthSquares',
     ]);
+    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS.indexes).sort()).toEqual([
+      'composedColumnsUpperBound',
+      'contentLineOccurrences',
+      'entityFieldOccurrences',
+      'indexColumnCountUpperBound',
+      'profile',
+      'relationColumnCountUpperBound',
+    ]);
     // The profile every default names is the one it is filed under.
-    for (const profile of ['envelope', 'tables'] as const) {
+    for (const profile of ['envelope', 'tables', 'indexes'] as const) {
       expect(DEFAULT_RESOURCE_BUDGETS[profile].profile).toBe(profile);
     }
   });
-  it('is typed as exactly the two shipped profiles', () => {
+  it('is typed as exactly the three shipped profiles', () => {
     // Compile-time proof, checked by the build and typecheck gates: this resolves
-    // only when the exported defaults type carries exactly envelope and tables, so
-    // a third key on the object literal fails before any test runs.
+    // only when the exported defaults type carries exactly envelope, tables and indexes, so
+    // a fourth key on the object literal fails before any test runs.
     type Defaults = typeof DEFAULT_RESOURCE_BUDGETS;
     type Equal<X, Y> =
       (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false;
-    const exact: Equal<keyof Defaults, 'envelope' | 'tables'> = true;
+    const exact: Equal<keyof Defaults, 'envelope' | 'tables' | 'indexes'> = true;
     expect(exact).toBe(true);
   });
 
@@ -277,9 +287,11 @@ describe('admission — the defaults this build applies', () => {
     expect(Object.isFrozen(DEFAULT_RESOURCE_BUDGETS)).toBe(true);
     expect(Object.isFrozen(DEFAULT_RESOURCE_BUDGETS.envelope)).toBe(true);
     expect(Object.isFrozen(DEFAULT_RESOURCE_BUDGETS.tables)).toBe(true);
+    expect(Object.isFrozen(DEFAULT_RESOURCE_BUDGETS.indexes)).toBe(true);
     expect(Object.isExtensible(DEFAULT_RESOURCE_BUDGETS)).toBe(false);
     expect(Object.isExtensible(DEFAULT_RESOURCE_BUDGETS.envelope)).toBe(false);
     expect(Object.isExtensible(DEFAULT_RESOURCE_BUDGETS.tables)).toBe(false);
+    expect(Object.isExtensible(DEFAULT_RESOURCE_BUDGETS.indexes)).toBe(false);
   });
 
   it('cannot be mutated: a write or a delete throws and the numbers stay as they were', () => {
@@ -301,10 +313,10 @@ describe('admission — the defaults this build applies', () => {
       delete envelope['composedColumnsUpperBound'];
     }).toThrow(TypeError);
 
-    // And after every attempt, the same three numbers a decision would read.
+    // And after every attempt, the same numbers a decision would read.
     expect(DEFAULT_RESOURCE_BUDGETS.envelope).toEqual(ENVELOPE_BUDGET);
     expect(DEFAULT_RESOURCE_BUDGETS.tables).toEqual(TABLES_BUDGET);
-    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS).sort()).toEqual(['envelope', 'tables']);
+    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS).sort()).toEqual(['envelope', 'indexes', 'tables']);
   });
 });
 
@@ -390,7 +402,7 @@ describe('admission — withResourceBudget', () => {
     });
   });
 });
-describe('admission — the indexes profile (dark)', () => {
+describe('admission — the indexes profile', () => {
   it('accepts indexes with exactly its six members, as a fresh object', () => {
     expect(Object.keys(INDEXES_BUDGET).sort()).toEqual(
       [
@@ -408,9 +420,20 @@ describe('admission — the indexes profile (dark)', () => {
     expect(withResourceBudget(INDEXES_BUDGET)).not.toBe(INDEXES_BUDGET);
   });
 
-  it('stays dark: the shipped defaults carry no indexes member', () => {
-    expect('indexes' in DEFAULT_RESOURCE_BUDGETS).toBe(false);
-    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS).sort()).toEqual(['envelope', 'tables']);
+  it('is registered: the shipped defaults carry an indexes member', () => {
+    expect('indexes' in DEFAULT_RESOURCE_BUDGETS).toBe(true);
+    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS).sort()).toEqual(['envelope', 'indexes', 'tables']);
+  });
+
+  it('matches the approved record canonical form (T-45c)', () => {
+    const text = readFileSync(
+      new URL('../docs/calibration/indexes-budget.json', import.meta.url),
+      'utf8',
+    );
+    const record = JSON.parse(text) as { profile: string; ceilings: Record<string, unknown> };
+    const expected = { profile: record.profile, ...record.ceilings };
+    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS).sort()).toEqual(['envelope', 'indexes', 'tables']);
+    expect(DEFAULT_RESOURCE_BUDGETS.indexes).toEqual(expected);
   });
 
   it('accepts every profile this build applies, including indexes, and still rejects the bad ones', () => {

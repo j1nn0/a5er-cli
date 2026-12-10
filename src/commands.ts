@@ -27,17 +27,18 @@
  * and every shipped ceiling — is preserved). A caller that mutates its own budget object afterwards
  * can therefore not split `entry.budget` from the ceilings the entry's pipeline was built with.
  *
- * **Importing this module performs no I/O.** It builds three pipelines; `createPipeline()` resolves
+ * **Importing this module performs no I/O.** It builds four pipelines; `createPipeline()` resolves
  * and validates its budget and returns a function without reading anything (`src/pipeline.ts`).
- *
- * **`indexes` is not here** (WU-1 keeps it dark): the table has exactly `tables`, `columns` and
- * `relations`, and `resolveCommand('indexes')` is not defined.
+ * **`indexes` is registered** (WU-8 enables it): the table has exactly `tables`, `columns`,
+ * `relations` and `indexes`.
  */
 
 import type { ResourceBudget } from './budget/index.js';
 import { DEFAULT_RESOURCE_BUDGETS } from './budget/index.js';
 import type { ColumnsCommandOptions } from './columns-command.js';
 import { runColumnsCommand } from './columns-command.js';
+import type { IndexesCommandOptions } from './indexes-command.js';
+import { runIndexesCommand } from './indexes-command.js';
 import type { IntegrationPipeline } from './pipeline.js';
 import { createPipeline } from './pipeline.js';
 import type { RelationsCommandOptions } from './relations-command.js';
@@ -45,8 +46,8 @@ import { runRelationsCommand } from './relations-command.js';
 import type { TablesCommandOptions } from './tables-command.js';
 import { runTablesCommand } from './tables-command.js';
 
-/** The view commands this build dispatches; `indexes` is not one of them (WU-1). */
-export type ViewCommandName = 'tables' | 'columns' | 'relations';
+/** The view commands this build dispatches. */
+export type ViewCommandName = 'tables' | 'columns' | 'relations' | 'indexes';
 
 /**
  * Each command's own options type, minus the `pipeline` seam the CLI must not reach.
@@ -58,6 +59,7 @@ export interface CommandOptionsByName {
   readonly tables: Omit<TablesCommandOptions, 'pipeline'>;
   readonly columns: Omit<ColumnsCommandOptions, 'pipeline'>;
   readonly relations: Omit<RelationsCommandOptions, 'pipeline'>;
+  readonly indexes: Omit<IndexesCommandOptions, 'pipeline'>;
 }
 
 /** One frozen table entry: the command name, its budget, its pipeline and the one way to run it. */
@@ -69,7 +71,7 @@ export interface CommandEntry<Name extends ViewCommandName> {
   readonly execute: (options: CommandOptionsByName[Name]) => Promise<number>;
 }
 
-/** The three entries, each still keyed by its own name. */
+/** The four entries, each still keyed by its own name. */
 export type CommandTable = { readonly [Name in ViewCommandName]: CommandEntry<Name> };
 
 /**
@@ -127,14 +129,18 @@ const columnsRun: CommandRun<'columns'> = (pipeline, options) =>
 const relationsRun: CommandRun<'relations'> = (pipeline, options) =>
   runRelationsCommand({ ...options, pipeline });
 
+const indexesRun: CommandRun<'indexes'> = (pipeline, options) =>
+  runIndexesCommand({ ...options, pipeline });
+
 /**
- * The three view commands, each on the `tables` profile — the budget all three run on today
- * (`src/tables-command.ts`, `src/columns-command.ts`, `src/relations-command.ts`).
+ * The four view commands: `tables`, `columns` and `relations` on the `tables` profile, and
+ * `indexes` on the `indexes` profile (`src/indexes-command.ts`).
  */
 export const COMMAND_TABLE: CommandTable = Object.freeze({
   tables: entry('tables', tablesRun, DEFAULT_RESOURCE_BUDGETS.tables),
   columns: entry('columns', columnsRun, DEFAULT_RESOURCE_BUDGETS.tables),
   relations: entry('relations', relationsRun, DEFAULT_RESOURCE_BUDGETS.tables),
+  indexes: entry('indexes', indexesRun, DEFAULT_RESOURCE_BUDGETS.indexes),
 });
 
 /**

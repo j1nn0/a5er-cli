@@ -13,8 +13,8 @@
  * - the per-command option types are real: `COMMAND_TABLE.columns.execute(…)` and
  *   `resolveCommand('columns').execute(…)` require `name` at the type level (both `@ts-expect-error`
  *   checks below), while `tables` and `relations` require none — and the positive calls compile;
- * - the table lists exactly `tables`, `columns` and `relations` — no `indexes` entry — and
- *   `DEFAULT_RESOURCE_BUDGETS` still has exactly its two keys.
+ * - the table lists exactly `tables`, `columns`, `relations` and `indexes`, and
+ *   `DEFAULT_RESOURCE_BUDGETS` has exactly its three keys (`envelope`, `tables`, `indexes`).
  *
  * Every document here is a committed synthetic fixture staged as a disposable copy, or a fixture
  * text read through the same staging helper; nothing real, nothing generated.
@@ -80,7 +80,7 @@ const PROFILES_OVER_SEM07: ResourceBudget = {
 };
 
 /** The names the table must have, in declaration order. */
-const TABLE_NAMES: readonly ViewCommandName[] = ['tables', 'columns', 'relations'];
+const TABLE_NAMES: readonly ViewCommandName[] = ['tables', 'columns', 'relations', 'indexes'];
 
 /** The probe's runner: the real `tables` runner on whatever pipeline the entry owns. */
 const probeRun: CommandRun<'tables'> = (pipeline, options) =>
@@ -129,9 +129,11 @@ describe('identity and freezing (§10.2 item 1)', () => {
     }).toThrow(TypeError);
   });
 
-  it('builds each entry on the shipped tables profile', () => {
+  it('builds each entry on its shipped profile', () => {
     for (const name of TABLE_NAMES) {
-      expect(COMMAND_TABLE[name].budget, name).toBe(DEFAULT_RESOURCE_BUDGETS.tables);
+      const expected =
+        name === 'indexes' ? DEFAULT_RESOURCE_BUDGETS.indexes : DEFAULT_RESOURCE_BUDGETS.tables;
+      expect(COMMAND_TABLE[name].budget, name).toBe(expected);
       expect(typeof COMMAND_TABLE[name].pipeline, name).toBe('function');
     }
   });
@@ -314,14 +316,14 @@ describe('columns keeps its required name', () => {
   });
 });
 
-describe('dark state (§10.2 item 3)', () => {
-  it('lists exactly tables, columns and relations, with no indexes entry', () => {
+describe('registered state (§10.2 item 3, WU-8)', () => {
+  it('lists exactly tables, columns, relations and indexes', () => {
     expect(Object.keys(COMMAND_TABLE)).toEqual([...TABLE_NAMES]);
-    expect((COMMAND_TABLE as unknown as Record<string, unknown>)['indexes']).toBeUndefined();
-    expect(resolveCommand('indexes' as unknown as ViewCommandName) as unknown).toBeUndefined();
+    expect(COMMAND_TABLE.indexes).toBeDefined();
+    expect(resolveCommand('indexes')).toBe(COMMAND_TABLE.indexes);
   });
 
-  it('keeps DEFAULT_RESOURCE_BUDGETS at its two keys', () => {
-    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS)).toEqual(['envelope', 'tables']);
+  it('keeps DEFAULT_RESOURCE_BUDGETS at its three keys', () => {
+    expect(Object.keys(DEFAULT_RESOURCE_BUDGETS)).toEqual(['envelope', 'tables', 'indexes']);
   });
 });

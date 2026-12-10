@@ -450,7 +450,7 @@ describe('readIndexesOperands — at most one file and one name (§5.1, §5.2, T
 
 /* ── dark: no default pipeline, no dispatch, no CLI reference (§10.2 item 3, §14 WU-5) ────────── */
 
-describe('the module stays dark (§10.2 item 3)', () => {
+describe('the module is registered (WU-8)', () => {
   it('has no default pipeline: an invocation with none is a Phase A defect, not a read', async () => {
     const stdout = new InstantStream();
     const stderr = new InstantStream();
@@ -471,15 +471,16 @@ describe('the module stays dark (§10.2 item 3)', () => {
     expect(stderr.chunks.join('')).toBe(OUTPUT_GENERATION_FAILED_LINE);
   });
 
-  it('is not referenced by the CLI or the command table', () => {
+  it('is referenced by the command table but not directly by the CLI', () => {
     const source = (relative: string): string =>
       readFileSync(fileURLToPath(new URL(`../src/${relative}`, import.meta.url)), 'utf8');
 
-    // The dispatched surface cannot name the module: no import, no dispatch, no table entry.
-    for (const file of ['cli.ts', 'commands.ts'] as const) {
-      expect(source(file), file).not.toContain("from './indexes-command.js'");
-      expect(source(file), file).not.toContain('runIndexesCommand');
-    }
+    // The CLI dispatches only through the table: no direct import or runner in cli.ts.
+    expect(source('cli.ts'), 'cli.ts').not.toContain("from './indexes-command.js'");
+    expect(source('cli.ts'), 'cli.ts').not.toContain('runIndexesCommand');
+    // The table owns the entry and its pipeline.
+    expect(source('commands.ts'), 'commands.ts').toContain("from './indexes-command.js'");
+    expect(source('commands.ts'), 'commands.ts').toContain('runIndexesCommand');
   });
 });
 

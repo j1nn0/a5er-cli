@@ -75,6 +75,7 @@ const HELP_LINES = [
   '  a5er tables [--format text|json] <file>',
   '  a5er columns [--format text|json] <file> <name>',
   '  a5er relations [--format text|json] <file>',
+  '  a5er indexes [--format text|json] <file> [<name>]',
   '  a5er --help',
   '  a5er --version',
   '',
@@ -89,28 +90,30 @@ const HELP_LINES = [
   "  relations        List every relation the file declares, with its endpoints'",
   '                   resolution; text by default, one JSON envelope with --format',
   '                   json',
+  '  indexes          List every index the file declares, optionally for one entity;',
+  '                   text by default, one JSON envelope with --format json',
   '',
   'Options:',
   '  --format FORMAT  Output format. inspect and validate: json (the default and',
-  '                   only format). tables, columns and relations: text (the default)',
+  '                   only format). tables, columns, relations and indexes: text (the default)',
   '                   or json',
   '  -h, --help       Show this help and exit',
   '  -v, --version    Print the version and exit',
   '',
   'Exit codes:',
-  '  0   The read was not fatal (inspect, tables, columns and relations, degraded',
+  '  0   The read was not fatal (inspect, tables, columns, relations and indexes, degraded',
   '      included) and validate found no error-severity finding',
   '  1   The file could not be read into a schema (fatal diagnostic)',
   '  2   Command-line misuse; nothing is read, and stdout stays empty',
   '  3   validate found an error-severity finding',
-  '  4   columns selected no single entity or view; nothing is written to stdout',
-  '  70  tables, columns or relations failed internally while generating its output;',
+  '  4   columns or indexes selected no single entity or view; nothing is written to stdout',
+  '  70  tables, columns, relations or indexes failed internally while generating its output;',
   '      stdout is incomplete',
-  '  74  tables, columns or relations could not write its output (a write error other',
+  '  74  tables, columns, relations or indexes could not write its output (a write error other',
   '      than a closed pipe, or stdout closed early); stdout is incomplete',
   '',
   'With --format json, stdout carries exactly one JSON envelope and nothing else.',
-  "tables, columns and relations text is one table plus note lines that start with '#'.",
+  "tables, columns, relations and indexes text is one table plus note lines that start with '#'.",
   'Human-readable lines for fatal and error diagnostics go to stderr.',
 ];
 
@@ -125,6 +128,7 @@ const USAGE_LINES = [
   '  a5er tables [--format text|json] <file>',
   '  a5er columns [--format text|json] <file> <name>',
   '  a5er relations [--format text|json] <file>',
+  '  a5er indexes [--format text|json] <file> [<name>]',
   '  a5er --help | --version',
 ];
 
@@ -237,7 +241,7 @@ describe('a5er argv — the post-scan checks of §3.2', () => {
   it('names every command in the missing-command message', async () => {
     await expectMisuse(
       ['--format', 'json'],
-      'missing a command (inspect, validate, tables, columns or relations)',
+      'missing a command (inspect, validate, tables, columns, relations or indexes)',
     );
   });
 

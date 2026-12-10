@@ -2472,12 +2472,15 @@ describe('indexes JSON — worked example C (§7.6 C, §11.3)', () => {
   });
 });
 
-describe('indexes is not a registered command (§14 WU-2)', () => {
-  it('is absent from the dispatch table, so the CLI still answers `unknown command "indexes"`', () => {
-    // WU-2 adds the projection only; argv and dispatch are WU-5's. The unknown-word path itself is
-    // `tests/cli-argv.test.ts`'s, which needs no new CLI code here.
-    expect(Object.keys(COMMAND_TABLE).sort()).toEqual(['columns', 'relations', 'tables']);
-    expect((COMMAND_TABLE as Readonly<Record<string, unknown>>)['indexes']).toBeUndefined();
+describe('indexes is a registered command (WU-8)', () => {
+  it('is present in the dispatch table', () => {
+    expect(Object.keys(COMMAND_TABLE).sort()).toEqual([
+      'columns',
+      'indexes',
+      'relations',
+      'tables',
+    ]);
+    expect(COMMAND_TABLE.indexes).toBeDefined();
   });
 });
 
