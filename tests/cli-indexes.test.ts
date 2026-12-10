@@ -452,6 +452,15 @@ describe('a5er indexes — the input file is never modified (T-41)', () => {
       const failure = await runCli(['indexes', staged.path, 'no-such-object']);
       expect(failure.code).toBe(4);
       expect(failure.stdout).toBe('');
+      const failureJson = await runCli([
+        'indexes',
+        '--format',
+        'json',
+        staged.path,
+        'no-such-object',
+      ]);
+      expect(failureJson.code).toBe(4);
+      expect(failureJson.stdout).toBe('');
 
       expect(snapshot()).toEqual(before);
     } finally {
@@ -1051,6 +1060,7 @@ describe('a5er indexes — marker placement (T-44)', () => {
       if (entM0 === undefined || entL === undefined) throw new Error('expected two entities');
       expect(entM0.pname).toBe('ENT_M0');
       expect(entL.pname).toBe('ENT_L');
+      expect(JSON.stringify(entM0)).not.toContain('ENT_L');
       expect(entM0.indexes.primarySource).toBe('canonical');
       expect(entL.indexes.primarySource).toBe('canonical');
       const canonical = entM0.indexes.canonical[0];
@@ -1068,6 +1078,8 @@ describe('a5er indexes — marker placement (T-44)', () => {
       if (legacy === undefined) throw new Error('expected one legacy record');
       expect(legacy.name?.value).toBe('LEGN_M4');
       expect(legacy.name?.raw).toBe('LEGN_M4');
+      expect(legacy.columns.map((column) => column.value)).toEqual(['COL_M2']);
+      expect(legacy.columns.map((column) => column.raw)).toEqual(['COL_M2']);
       expect(legacy.payload.value).toBe('LEGN_M4=0,COL_M2');
       expect(legacy.payload.raw).toBe('LEGN_M4=0,COL_M2');
       expect(legacy.raw).toBe('LEGN_M4=0,COL_M2');
@@ -1088,6 +1100,11 @@ describe('a5er indexes — marker placement (T-44)', () => {
       const entLegacy = entL.indexes.legacy[0];
       if (entLegacy === undefined) throw new Error('expected one legacy record');
       expect(entLegacy.name?.value).toBe('LEGL_M8');
+      expect(entLegacy.name?.raw).toBe('LEGL_M8');
+      expect(entLegacy.columns.map((column) => column.value)).toEqual(['COL_M2']);
+      expect(entLegacy.columns.map((column) => column.raw)).toEqual(['COL_M2']);
+      expect(entLegacy.payload.raw).toBe('LEGL_M8=0,COL_M2');
+      expect(entLegacy.raw).toBe('LEGL_M8=0,COL_M2');
       expect(entLegacy.payload.value).toBe('LEGL_M8=0,COL_M2');
       expect(entLegacy.span).toEqual({ sectionIndex: 3, startLine: 17, endLine: 17, keyLine: 17 });
 
