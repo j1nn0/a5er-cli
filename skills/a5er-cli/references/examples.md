@@ -306,7 +306,6 @@ exit=1
 
 Every case in this section is a measured run of the repository build at commit `e06fd9c`: `a5er --version` printed `0.3.0`, on Node.js v24.24.0, macOS arm64. Each ran on a staged copy, the synthetic fixture copied byte-for-byte into a fresh temporary directory (the committed file is never the input). Each case's `fixture` names the source to stage as described above. The JSON cases ran the run block from SKILL.md with its `indexes` extraction lines inserted and only the subcommand line changed, so they print the extraction and not the envelope. The text cases show the exit code, stdout and stderr as three labelled parts. The fixtures are synthetic; a real diagram's output must not be recorded anywhere.
 
-
 The budget refusal `E_LIMIT_BUDGET` for `indexes` (exactly one refusal at `indexColumnCountUpperBound` observed 100001 against the ceiling 100000; 100000 is admitted) is recorded by the repository's test T-39e and by `docs/calibration/indexes-budget-calibration.md`. It was not re-measured here, and no such file is staged.
 
 ### whole diagram: canonical records, one entity with none (exit 0)
