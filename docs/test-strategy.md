@@ -421,25 +421,30 @@ the guard tests are deleted (TBD-T2).
 
 ### 10.1 The admission gates (U5-ADMIT1, U5-ADMIT2)
 
-The eight ceilings (`architecture.md` §10.5) are far above every fixture — the 44 synthetic fixtures
-measure at most Σ`L²` **277**, composed columns **2** and relation columns **5**, and none is
-refused — so no committed document can reach one under the default limits, and none may be grown
-towards one. Reaching the envelope Σ`L²` ceiling (134,217,728) would take a single relation value of
+The ceilings (`architecture.md` §10.5) are far above every fixture — the 39 hand-counted synthetic
+fixtures measure at most Σ`L²` **277**, composed columns **2** and relation columns **5**, and none
+is refused — so no committed document can reach one under the default limits, and none may be grown
+towards one. The corpus is now 44 tracked `.a5er` fixtures and 49 catalog entries, every one of them
+admitted. Reaching the envelope Σ`L²` ceiling (134,217,728) would take a single relation value of
 11,586 UTF-16 code units — quoting and escapes included, the same unit as `String.length`, 11,586²
 being the first square above the ceiling. The composed-column ceiling is `[Entity]` sections ×
 `CommonField=` declarations above 524,288: one section needs that many declarations and two need half
 of them, so "thousands of entities" is not required but a single section is not either. The pre-scan
 ceilings are counts of lines — 200,000 `Field=` occurrences and 400,000 content lines for the
-envelope profile, 500,000 and 1,000,000 for `tables` — so reaching one takes a document with that
-many lines, not a large value. The `tables` relation-column ceiling (32,768) counts columns, not
-characters: a long name costs nothing extra, so reaching it takes tens of thousands of declared
-columns — and that is the one ceiling whose refusal is a **policy choice** (F4-D1), not a recorded
-boundary.
+`envelope` profile, 500,000 and 1,000,000 for `tables` and `indexes` — so reaching one takes a
+document with that many lines, not a large value. The relation-column ceiling (32,768, read by
+`tables` and `indexes`) counts columns, not characters: a long name costs nothing extra, so reaching
+it takes tens of thousands of declared columns — and that is the one ceiling whose refusal is a
+**policy choice** (F4-D1), not a recorded boundary. `indexes` adds the index-column ceiling
+(100,000), which scores `1` plus the literal commas of every raw `IndexInfo`/`Index` value in an
+entity section, so reaching it takes that many occurrences or fewer long values; its boundary is the
+one recorded by a real CLI run at K and K+1 (§13.2).
 
 The numbers themselves are **provisional operating values, partly extrapolated** from small samples
 (`architecture.md` §10.5). The gates fix the mechanism — which counter is compared, at which point, in
-which order, against which ceiling, and what a refusal looks like — and pin all eight figures so a
-silent change fails a test. Neither the mechanism nor the numbers is a claim about memory.
+which order, against which ceiling, and what a refusal looks like — and pin every profile's entries, so
+a silent change fails a test: thirteen ceilings across three profiles, over six distinct counters.
+Neither the mechanism nor the numbers is a claim about memory.
 
 **The measurement is a layer of its own.** `measure()` publishes the figures the decision reads, so a
 wrong figure would make every well-tested decision wrong: `budget-measure.test.ts` derives each one
