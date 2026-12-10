@@ -109,7 +109,7 @@ a5er --version                # also -v
 exactly and case-sensitively against each object's decoded `PName`, with the surrounding double
 quotes removed and escape sequences left as written — the operand is the file's own text minus its
 quotes, not the value the decoder derived from it. `columns` accepts an entity or a view; `indexes`
-accepts an entity only, because a `[View]` and a `[Subtype]` store no index data. A name that matches
+accepts an entity only; view and subtype keys are not entity index records, and out-of-scope keys are preserved as unsupported. A name that matches
 no object, more than one object — an entity and a view that share a name are two — or, for `indexes`,
 a single view or subtype writes nothing to stdout in either format and exits 4. `indexes` is the only
 listing command whose operand is optional: without it the whole diagram is listed, and an entity that
@@ -188,18 +188,13 @@ differ and the pairing is one row per record, never one array position per row.
 acceptable. An `error` finding under `inspect` still exits 0 and appears on stderr.
 
 Exit `0` reports the read's outcome, not whether `stdout` accepted any bytes or a reader received
-them. The four listing commands handle a reader that goes away: `tables`, `columns`, `relations` and
-`indexes` write through a writer that treats a broken pipe (`EPIPE`) as a closed reader, stops
-without crashing and keeps the read's outcome — even when the first write meets `EPIPE` and no bytes
-are accepted. `a5er tables big.a5er | head -n 3` therefore leaves the `a5er` exit code at `0` (or `1`
-for a file that could not be read), though a shell without `pipefail` takes the pipeline's status
-from `head`, which can be `0` even when `a5er` exits `1`. `inspect` and `validate` take another
-path: they write their finished bytes directly via `process.stdout.write()`, without that handling, so a reader that has
-gone can end them with an unhandled `EPIPE` error instead of an exit code that reports the read.
-Two other outcomes are failures with their own code: generating the output can fail (`70`), and a
-write to `stdout` that fails for a reason other than a broken pipe, or a `stdout` that closes before
-the output completes without one, exits `74`. `70` and `74` belong to the four listing commands,
-and `74` outranks `70`.
+them. The four listing commands use a bounded writer: a confirmed broken pipe (`EPIPE`) stops writing
+and keeps the read's exit code, which need not be `0`. A reader disconnect alone does not guarantee
+`EPIPE` or exit `0`. For `a5er tables big.a5er | head -n 3`, a shell without `pipefail` reports
+`head`'s status rather than the CLI's. `inspect` and `validate` write directly and can instead end
+with an unhandled `EPIPE` error. Output generation failure exits `70`; a non-`EPIPE` stdout write
+failure or a clean early close exits `74`. The first confirmed terminal stdout state wins; `74`
+outranks `70` in exit selection without overturning an already settled stdout state.
 
 These codes describe the read and the attempt to write, not delivery. After `70`, after `74` and
 after a pipe that closed early, `stdout` may hold any prefix of the output or nothing, so discard it
@@ -212,8 +207,9 @@ A read runs against a processing budget, and a document that would need more dow
 that budget allows is refused before the later stages run. The refusal is the fatal diagnostic
 `E_LIMIT_BUDGET`: exit `1`, a document whose `status` is `failed` with `source` and `completeness`
 `null` (`result` `null` in a listing's JSON document, and the text failure framing in its text form),
-and one line on `stderr` naming the counter, the observed figure and the ceiling — never the
-document's content. Any of the six commands can hit it.
+and the fixed stderr line `a5er: fatal: E_LIMIT_BUDGET: The input would need more work than the processing budget allows`.
+The JSON failed diagnostic's `details` contains the counter, observed figure and ceiling; text output
+uses its failure framing instead. Any of the six commands can hit it.
 
 There are three profiles. `inspect` and `validate` run on `envelope`, `tables`, `columns` and
 `relations` on `tables`, and `indexes` on its own `indexes` profile, whose five ceilings are:

@@ -308,6 +308,22 @@ Every case in this section is a measured run of the repository build at commit `
 
 The budget refusal `E_LIMIT_BUDGET` for `indexes` (exactly one refusal at `indexColumnCountUpperBound` observed 100001 against the ceiling 100000; 100000 is admitted) is recorded by the repository's test T-39e and by `docs/calibration/indexes-budget-calibration.md`. It was not re-measured here, and no such file is staged.
 
+The following is a synthetic JSON diagnostic, not another CLI run or a budget calibration. It demonstrates the same field-scoped diagnostic extraction as the run block; it exits 0 with empty stderr. For the actual refusal, stderr is the fixed line `a5er: fatal: E_LIMIT_BUDGET: The input would need more work than the processing budget allows`. Text stdout uses failure framing rather than structured JSON details.
+
+```sh
+printf '%s\n' '{"diagnostics":[{"severity":"fatal","code":"E_LIMIT_BUDGET","span":null,"details":{"counter":"indexColumnCountUpperBound","observed":100001,"ceiling":100000}}]}' |
+  node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));
+for(const d of j.diagnostics){console.log(d.severity,d.code,d.span?"line "+d.span.startLine:"");
+if(d.code==="E_LIMIT_BUDGET"&&d.details){const {counter,observed,ceiling}=d.details;console.log("budget",JSON.stringify({counter,observed,ceiling}));}}'
+```
+
+```text
+fatal E_LIMIT_BUDGET
+budget {"counter":"indexColumnCountUpperBound","observed":100001,"ceiling":100000}
+```
+
+The CLI's verbatim omission notes in the text examples below describe the entity index listing, not every key in a view or subtype section. Index-style keys there are not entity index records; out-of-scope keys are preserved as unsupported.
+
 ### whole diagram: canonical records, one entity with none (exit 0)
 
 ```sh

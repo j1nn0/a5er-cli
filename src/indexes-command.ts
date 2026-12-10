@@ -1,5 +1,5 @@
 /**
- * `indexes-command.ts` — `a5er indexes`, end to end, **dark**
+ * `indexes-command.ts` — `a5er indexes`, end to end
  * (`docs/proposals/indexes-command.md` §5, §5.1, §9.2, §10.1, §14 WU-5).
  *
  * **Two phases, one selection.** Phase A is eager and runs before any output: the injected pipeline,
@@ -9,13 +9,10 @@
  * rather than a stack trace: the indexes envelope is a pure function of the stage results and their
  * integration, and the CLI stays the only parser.
  *
- * **Why the pipeline is required and has no default.** `indexes` is not registered and owns no
- * budget until WU-6 and WU-8 (`§10.2` item 3, §14's integration rule): there is no `indexes`
- * profile to default to, and borrowing another command's module-level pipeline would name a ceiling
- * twice. Every caller therefore injects one — the real CLI (from WU-8) its own approved profile,
- * and tests either `createPipeline(DEFAULT_RESOURCE_BUDGETS.tables)` (the existing profile) or a
- * controlled pipeline returning a hand-built integration. This module never calls `createPipeline`
- * and never reads `DEFAULT_RESOURCE_BUDGETS`.
+ * **Why the pipeline is required and has no default.** The registered CLI command table owns the
+ * dedicated approved `indexes` budget and constructs the pipeline; this module receives that pipeline
+ * rather than naming a ceiling twice. Tests inject a pipeline with a suitable profile or a controlled
+ * integration. This module never calls `createPipeline` or reads `DEFAULT_RESOURCE_BUDGETS`.
  *
  * **The whole-diagram arm is a success.** Unlike `columns`, the absent operand is not a question:
  * `selectIndexesEntity(…, null)` answers `all`, and `all` lists every `[Entity]` in file order —
@@ -36,9 +33,9 @@
  * chunks, the stopping flag, failures ignored) still hold — and exits `70` even when that write
  * fails.
  *
- * Exit codes are the writer's: `0` or `1` for an accepted or closed stdout, `74` for a write failure
- * or an early close, `70` for a generation failure. `74` outranks `70`, which outranks the read's
- * code. `4` is returned whatever the stderr write does, because the answer is the selection's.
+ * Exit codes are the writer's: the read code for completed output or confirmed `EPIPE`, `74` for a
+ * non-`EPIPE` write failure or clean early close, and `70` for generation failure. The first confirmed
+ * terminal stdout state wins; `74` outranks `70` without overturning it. `4` is returned whatever stderr does.
  */
 
 import type { OutputStream, WriteOutcome } from './io/stdout.js';
@@ -73,9 +70,8 @@ export interface IndexesCommandOptions {
   /** `process.stderr` in the CLI, a deterministic fake in tests. */
   readonly stderr: OutputStream;
   /**
-   * Phase A of the shared composition — **required**: `indexes` ships no pipeline and no budget
-   * while it is dark (§10.2 item 3). The CLI passes its own profile; tests inject the existing
-   * `tables` profile or a controlled pipeline.
+   * Phase A of the shared composition — **required**: the CLI command table injects a pipeline
+   * using the approved `indexes` budget; tests can inject another controlled pipeline.
    */
   readonly pipeline: IntegrationPipeline;
   /**
@@ -105,8 +101,7 @@ export type IndexesOperands =
  * it to `tables` and `columns` (missing file, empty file, then an extra operand), and the extra
  * token is escaped with `quoteArg` so a hostile operand cannot reach the terminal raw.
  *
- * This is **not** wired to the CLI: `indexes` stays dark and the shared scanner keeps its own
- * sentences until WU-8 (§14).
+ * The registered CLI uses its shared argument scanner; this helper is not wired to it.
  */
 export function readIndexesOperands(operands: readonly string[]): IndexesOperands {
   const [path, name, extra] = operands;

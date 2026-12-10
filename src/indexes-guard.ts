@@ -1,5 +1,5 @@
 /**
- * Enable guard for the dark `indexes` command
+ * Enable guard for the registered `indexes` command's approved budget
  * (`docs/proposals/indexes-command.md` section 10.2 items 6-7, facet T-39c).
  *
  * The guard is pure: it decides over injected inputs only, launches no CLI, touches
