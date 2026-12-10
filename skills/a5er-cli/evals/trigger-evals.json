@@ -78,5 +78,45 @@
   {
     "query": "run `jq '.diagnostics' output.json` for me and explain the severity values in this other tool's JSON report",
     "should_trigger": false
+  },
+  {
+    "query": "list every index declared in ./db/erd/shop.a5er with its columns, I want to see the composite ones",
+    "should_trigger": true
+  },
+  {
+    "query": "which indexes does the orders entity declare in billing.a5er, and are any of them marked unique?",
+    "should_trigger": true
+  },
+  {
+    "query": "does the A5:SQL Mk-2 diagram legacy.a5er still use the old Index/IndexOption records instead of IndexInfo, and which entities are affected?",
+    "should_trigger": true
+  },
+  {
+    "query": "a5er indexes exits 4 on my diagram for the name users - what does that mean and how do I find the right entity name?",
+    "should_trigger": true
+  },
+  {
+    "query": "check whether the entities in ~/erd/crm.a5er have any index declarations at all before I review the diagram",
+    "should_trigger": true
+  },
+  {
+    "query": "my MySQL query on a 40M-row orders table is slow, which composite index should I add and in what column order?",
+    "should_trigger": false
+  },
+  {
+    "query": "explain why Postgres picked a sequential scan instead of my btree index and how to read EXPLAIN ANALYZE output",
+    "should_trigger": false
+  },
+  {
+    "query": "write a migration that adds a unique constraint on users(email) and drops the redundant index on users(email, id)",
+    "should_trigger": false
+  },
+  {
+    "query": "is the idx_orders_created index actually being used on our production database? how do I check pg_stat_user_indexes?",
+    "should_trigger": false
+  },
+  {
+    "query": "review this SQL: SELECT * FROM invoices WHERE customer_id = 5 AND status = 'open' and tell me which index would speed it up",
+    "should_trigger": false
   }
 ]
