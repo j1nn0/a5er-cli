@@ -114,8 +114,10 @@ no object, more than one object — an entity and a view that share a name are t
 a single view or subtype writes nothing to stdout in either format and exits 4. `indexes` is the only
 listing command whose operand is optional: without it the whole diagram is listed, and an entity that
 declares no index record is still listed, with exit 0. Absent and empty are different operands: no
-second word is the whole diagram, while `""` selects the entity whose `PName` is declared empty and,
-when no entity declares one, is a selection failure and exits 4.
+second word lists the whole diagram, while `""` matches declared-empty names across all object kinds.
+It selects only when exactly one object matches and that object is an entity; an entity and a view
+sharing the empty name are ambiguous. An undeclared, null `PName` never matches `""`. Otherwise the
+selection fails with exit 4 and empty stdout.
 
 `relations` takes one file operand and no object-selection operand, and never exits 4: an empty
 relation list is a complete answer. The commands the roadmap still holds back — such as `export` —
@@ -137,9 +139,11 @@ diagnostic prose would break JSON parsing.
 ## Output
 
 `inspect` and `validate` write exactly one JSON envelope and a final newline to `stdout`. `tables`,
-`columns`, `relations` and `indexes` write one table followed by notes — every note starts with `#` —
-or, with `--format json`, one envelope of their own shape. `--help` and `--version` print plain text to
-`stdout`, while a misused command exits 2 with the usage text on `stderr` and nothing on `stdout`.
+`columns`, `relations` and `indexes` normally write a table followed by notes — every note starts with
+`#` — or, with `--format json`, one envelope of their own shape. A healthy `indexes` text result with no records
+has no table header; a fatal read uses failure framing; a selection failure leaves stdout empty.
+`--help` and `--version` print plain text to `stdout`, while a misused command exits 2 with the usage
+text on `stderr` and nothing on `stdout`.
 `stderr` carries one line per `fatal` or `error` diagnostic; `warning` and `info` findings appear
 only in the envelope (and, in the text listings, in their notes).
 

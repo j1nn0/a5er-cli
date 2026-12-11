@@ -421,11 +421,12 @@ the guard tests are deleted (TBD-T2).
 
 ### 10.1 The admission gates (U5-ADMIT1, U5-ADMIT2)
 
-The ceilings (`architecture.md` §10.5) are far above every fixture — the 39 hand-counted synthetic
-fixtures measure at most Σ`L²` **277**, composed columns **2** and relation columns **5**, and none
-is refused — so no committed document can reach one under the default limits, and none may be grown
-towards one. The corpus is now 44 tracked `.a5er` fixtures and 49 catalog entries, every one of them
-admitted. Reaching the envelope Σ`L²` ceiling (134,217,728) would take a single relation value of
+The 39 hand-counted synthetic fixtures measure at most Σ`L²` **277**, composed columns **2** and
+relation columns **5**, and none is refused. The corpus is now 44 tracked `.a5er` fixtures and 49
+catalog entries. No catalogued fixture is refused with `E_LIMIT_BUDGET` under the default limits; a
+read failure may prevent a fixture from reaching the admission gate, so that is not an admission.
+Fixtures must not be grown towards a ceiling. Reaching the envelope Σ`L²` ceiling (134,217,728)
+would take a single relation value of
 11,586 UTF-16 code units — quoting and escapes included, the same unit as `String.length`, 11,586²
 being the first square above the ceiling. The composed-column ceiling is `[Entity]` sections ×
 `CommonField=` declarations above 524,288: one section needs that many declarations and two need half
@@ -633,7 +634,6 @@ gate compares that figure before `scanSource()` runs (`architecture.md` §10.5).
 from the recorded shape and the counter definitions, not a fresh observation: **the input was not
 re-executed on the current HEAD**, so no measured refusal is stated for it. A document of the
 recorded single-entity `Field` shape is counted by `entityFieldOccurrences`, at 200,000 for
-recorded single-entity `Field` shape is counted by `entityFieldOccurrences`, at 200,000 for
 `inspect`/`validate` and 500,000 for `tables` and `indexes`. What the gate does not do is bound
 memory: a document below every ceiling its profile reads can still exhaust the heap or reach the
 string limit, which is the risk
@@ -685,14 +685,14 @@ The `indexes` tests run in the same `verify` job, in-process or by spawning the 
 | End to end (§11.2 T-27 to T-46) | `cli-indexes.test.ts` | Spawned CLI: both formats, whole-diagram and selected, an entity with no records (exit `0`), none/ambiguous/view/subtype (exit `4`, empty stdout), the real `E_LIMIT_BUDGET` boundary below, `/dev/full` on Linux and a FIFO on POSIX |
 | Enable guard (T-39c) | `indexes-guard.test.ts` | The record's shape, an unapproved or digest-mismatching calibration report, a budget that is not deep-equal to the record, and the registered case |
 
-`observed: 100001`, `ceiling: 100000`. Both documents hold 20,000 canonical records with the same
-byte shape: K's records declare two columns each, and K + 1 declares one column more in the last
-record, so the single extra observation is the counter's own arithmetic and nothing else. Each
-document's own bytes, line count and SHA-256 are pinned in the test. This is the only place where a
-shipped ceiling is driven by the shipped value through the CLI; the other ceilings' boundaries are
-pinned by the pure decisions of layer 1 and by the defaults assertion.
-place where a shipped ceiling is driven by the shipped value through the CLI; the other ceilings'
-boundaries are pinned by the pure decisions of layer 1 and by the defaults assertion.
+**T-39e: registered CLI boundary.** The test dispatches `indexes` through real CLI argv in text and
+JSON: K = 100,000 is admitted, and K + 1 = 100,001 is refused with exactly one `E_LIMIT_BUDGET`
+whose JSON details give `counter: indexColumnCountUpperBound`, `observed: 100001` and `ceiling: 100000`.
+Both synthetic documents hold 20,000 canonical records: K's records declare two columns each, and
+K + 1 declares one more in the last record. The test pins their bytes (880,119 and 880,126), newline
+counts (20,009 each), and respective SHA-256 digests
+`e28b3db73b474bb4a72f541d59243a4e5fb7cae342724455f7c15a1dd885ca23` and
+`e0f110153f08a8512ae0eaa5900c9960f4404900d1891caa2442b89ac943afe9`.
 
 **Not in CI.** The calibration report's own runs (`docs/calibration/indexes-budget-calibration.md`)
 are a recorded measurement, not a CI job; CI reproduces only the K/K+1 pair above at the shipped

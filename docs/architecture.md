@@ -972,11 +972,11 @@ profile object), so a running process cannot be judged against ceilings the sour
 **The `indexes` ceilings are an approved record, not a number chosen in code.** The five values are
 recorded once in [calibration/indexes-budget.json](calibration/indexes-budget.json), with the report
 they were calibrated from, the report's SHA-256, and the approval's decision, approver, date and URL;
-the source states the same numbers. The enable guard (`src/indexes-guard.ts`) keeps the registration
-honest: it fails closed on a record that is missing, malformed or not `approved`, on a report digest
-that does not match the bytes on disk, and on a budget that is not deep-equal to the record's profile
-plus its five ceilings. It is a pure function over injected inputs, exercised in-process by
-`tests/indexes-guard.test.ts`. The `envelope` and `tables` profiles and their values are unchanged.
+the source states the same numbers. The pure enable guard (`src/indexes-guard.ts`) checks registration,
+the approval record, report digest and budget consistency over injected inputs; repository tests
+(`tests/indexes-guard.test.ts`) exercise it with the real record and report. The shipped CLI does not
+load either at startup: its command table uses frozen budget values matching the approved record.
+The `envelope` and `tables` profiles and their values are unchanged.
 
 **A refusal is the fatal family's** (`E_LIMIT_BUDGET`, §11): `status: "failed"`, `source` and
 `completeness` `null`, `unsupported` empty, `limits.truncated` `false`, exit `1` for every command,
@@ -1050,15 +1050,13 @@ not share one kind of evidence, so they are stated apart.
   boundary really is. The F4-D1 relation-column ceiling is the one whose *value* is a recorded policy
   choice rather than an operational judgement: it is a column budget, so a long name cannot reach it,
   and the committed corpus measures at most 5 columns against its 32,768.
-- The `indexes` profile's own ceiling, `indexColumnCountUpperBound` **100,000**, has the same kind
-  of evidence and one more record: its calibration report measured the real CLI admitting a document
-  exactly at the ceiling and refusing one just past it, with exactly one `E_LIMIT_BUDGET` carrying
-  `counter: indexColumnCountUpperBound`, `observed: 100001` and `ceiling: 100000`
-  ([calibration/indexes-budget-calibration.md](calibration/indexes-budget-calibration.md) §12). That
-  is a boundary behaviour record on the measured environments — not a heap or RSS boundary, and not
-  a claim about an unmeasured platform.
-
-*Inference from the recorded shapes, and it is static rather than reproduced.* Both readings below
+- The `indexes` profile's own ceiling, `indexColumnCountUpperBound` **100,000**, has a calibration
+  record: sections 4 and 12 of [the report](calibration/indexes-budget-calibration.md) measure real
+  `runIndexesCommand` runs with injected candidate budgets, not registered-CLI argv dispatch. T-39e
+  separately drives the registered CLI through argv at 100,000 and 100,001, observing admission and
+  exactly one `E_LIMIT_BUDGET` refusal with `counter: indexColumnCountUpperBound`, `observed: 100001`
+  and `ceiling: 100000`. These are boundary behaviour records, not heap or RSS bounds or claims about
+  unmeasured platforms.
 
 *Inference from the recorded shapes, and it is static rather than reproduced.* Both readings below
 follow from the counter definitions in this section, not from a new run. The recorded
@@ -1079,14 +1077,13 @@ few very long values — is the one §10.3 describes: a document below every cei
 can still exhaust a small heap or reach the engine's string limit. A refusal is therefore a **cost
 bound, not a safety proof**.
 
-or with more than 200,000 `Field=` lines in its entity sections or more than 400,000 content lines
-(the `envelope` profile's values; `tables` and `indexes` sit higher), is refused although it might
-have completed. **False negatives** are expected: a document under every ceiling its profile reads
-can still exhaust the heap or reach the string limit below them, because the recorded failures were
-driven by line counts, envelope size and name length, and only the line counts are bounded here. The
-gate never claims the file is invalid — the diagnostics before it are silent about correctness.
+**Residual risk.** This conservative admission policy can refuse a document that would have completed
+(a false positive). A document below every applicable ceiling can still exhaust the heap or reach
+the engine's string limit (a false negative). These ceilings are an operational policy, not strict
+memory safety; [issue #27](https://github.com/j1nn0/a5er-cli/issues/27) remains open. A refusal does
+not claim the file is invalid.
 
-Because every committed fixture is admitted, the gate is invisible in the fixture corpus: `inspect`
+No catalogued fixture is refused with `E_LIMIT_BUDGET` under the default limits: `inspect`
 and `validate` on all 49 catalogued fixtures — 98 runs — are stdout-, stderr- and exit-code-identical
 to the pre-gate build (`test-strategy.md` §10 G-10), and the same fence held for the 39 fixtures that
 existed when the pre-scan gate was added. The one behaviour change is intentional and new: a document
