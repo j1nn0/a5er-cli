@@ -1,5 +1,7 @@
 # a5er-cli
 
+![a5er-cli — Read-only CLI for A5:SQL Mk-2 ER diagrams](docs/assets/a5er-cli-banner.webp)
+
 A read-only command-line tool for A5:SQL Mk-2 ER diagram (`.a5er`) files. It parses one file and
 writes either one JSON envelope or a short table listing, so a person, a script or an agent can read
 a diagram without the GUI. The input file is never modified.
