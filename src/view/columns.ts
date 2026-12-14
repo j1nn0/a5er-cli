@@ -91,7 +91,7 @@ export function selectColumnsObject(
 }
 
 /** The four positions of a span, copied member by member — the JSON layer's own shape. */
-function spanJson(span: Span): JsonSpan {
+export function spanJson(span: Span): JsonSpan {
   return {
     sectionIndex: span.sectionIndex,
     startLine: span.startLine,
@@ -111,7 +111,7 @@ function headerSpan(section: ClassifiedSection): Span {
 }
 
 /** The object's line: its last `PName` line, else its header (the convention `tables` follows). */
-function objectSpan(identity: ObjectIdentity, section: ClassifiedSection): Span {
+export function objectSpan(identity: ObjectIdentity, section: ClassifiedSection): Span {
   return identity.spans.at(-1) ?? headerSpan(section);
 }
 
@@ -122,7 +122,7 @@ function objectSpan(identity: ObjectIdentity, section: ClassifiedSection): Span 
  * not decode makes the answer `null` — there is no walk back to an earlier readable line, the same
  * rule the inspect envelope follows.
  */
-function decodedText(section: ClassifiedSection, key: string): string | null {
+export function decodedText(section: ClassifiedSection, key: string): string | null {
   let value: string | null = null;
   for (const entry of section.entries) {
     if (entry.kind !== 'parsed') continue;
