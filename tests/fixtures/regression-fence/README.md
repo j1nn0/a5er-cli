@@ -48,40 +48,144 @@ before selection, so the operand value is not observable in its outputs.
   exit code and on stdout/stderr byte length and SHA-256, confirming on actual
   output that the tag→base `src/` delta is output-neutral (comments only, per the
   design's earlier §Status judgement).
-- **Execution:** sequential (concurrency 1); 20 s child timeout; 4 MiB hard cap
-  per stream (observed maxima in the capture: stdout 19,804 bytes, stderr 91
-  bytes — the cap was never reached, no timeouts, no signals); total capture
-  wall time ≈ 25 s.
+- **Execution:** sequential (concurrency 1); 20 s child timeout; 4 MiB receive
+  cap per stream (observed maxima in the capture: stdout 19,804 bytes raw /
+  19,815 bytes normalised, stderr 91 bytes — the cap was never reached, no
+  timeouts, no signals); total capture wall time ≈ 25 s.
+
+## What the historical capture script did, and did not
+
+The capture was performed by a temporary script (`/tmp/a5er-wu1/capture.mts`,
+kept outside the repository). Its actual characteristics, stated without
+retrospective embellishment:
+
+- sequential `spawnSync` runs, child timeout 20 s, `maxBuffer` 4 MiB, staging
+  copies per fixture (cwd = the staging directory, relative `<id>.a5er` argv);
+- the `tool.version` token was normalised through a UTF-8 string conversion
+  (`stdout.toString('utf8')`, `split`/`replace` on the string, re-encoded), not
+  byte-level;
+- the script did not check the printed `tool.version` against `package.json`
+  inside its own code (the token was built from the CLI's `--version` output;
+  the independent review added the manifest cross-check);
+- it had no replay-level deadline beyond the per-child timeout;
+- it recorded raw and normalised lengths and digests, argv, exit, and fixture
+  SHA-256 for every run.
+
+Parts of the capture-time console output were not preserved; the record
+`/tmp/a5er-wu1/baseline-tag.jsonl` and the script itself are the surviving
+evidence. The independent review then reproduced the whole capture and its
+comparisons from committed sources (see the next section), so the surviving
+evidence is sufficient.
+
+## Independent review confirmation
+
+The independent reviewer checked out the tag, the approved base and the review
+HEAD separately, built each independently, and confirmed:
+
+- **574/574 equality for all three** — tag, approved base and review HEAD —
+  against the committed baseline (exit codes, raw stdout/stderr and normalised
+  stdout length + SHA-256), with the tag/base captures also matching their
+  original raw stdout evidence;
+- **strict UTF-8 validity** of all 270 non-empty JSON stdout documents
+  (`TextDecoder` with `fatal: true`);
+- **manifest agreement**: each build's printed `tool.version` equals its
+  `package.json` version;
+- **byte-exact normalisation**: replacing exactly the `tool.version` value bytes
+  with the marker reproduces the committed pins;
+- **independent builds equal the capture builds**: `dist/cli.js` digests of the
+  reviewer's own builds match the recorded capture digests;
+- **fixture digests unchanged** across execution (staged bytes verified before
+  and after every replay).
+
+These confirmations uphold the current baseline; the historical script's
+limitations listed above do not invalidate it.
+
+## Baseline integrity in the fence
+
+The fence pins the accepted bytes: `BASELINE_SHA256 =
+ae789660a1ace6948f87f33af65636a822862fb7350d3df0a100ae22531eade5`. `loadBaseline`
+reads the file as raw bytes, verifies this digest BEFORE any parsing, and refuses
+to parse or replay on mismatch (the error names both digests; zero runs start).
+Tamper detection over memory copies (duplicated record replacing another, a
+changed Part-B candidate, changed Part-C/D operands, an extra argv element, a
+changed exit code with the count intact) is covered by dedicated tests. Any
+future baseline change needs an explicit administrator decision recorded with
+its reason, and the pinned digest is changed together with the file, never
+independently.
 
 ## Normalisation (the only one)
 
-For non-empty JSON stdout the exact wire token `"version":"0.3.0"` — the value of
-`tool.version` — must occur exactly once in the raw bytes (byte-level search,
-count 0 or ≥ 2 fails the run) and is replaced with the fixed marker
-`"version":"@@TOOL_VERSION@@"` before hashing. Text stdout and empty stdout are
-hashed raw. `source.path` needs no normalisation: the CLI echoes the path as
-given, and the capture passed a fixed relative file name with the staging
-directory as cwd. No JSON parsing/re-serialisation, no global replacement, no
-whitespace/newline/Unicode/key-order normalisation, no silent invalid-UTF-8
-substitution.
+For non-empty JSON stdout the normalisation is scoped to the exact top-level
+`tool` member, located by the fixed wire form — the bytes must begin with
+`{"contractVersion":"<digits/dots>","tool":{"name":"@j1nn0/a5er-cli","version":"`
+— and the version value ends at the first quote with the tool object closing
+right after it. The value must byte-equal the expected manifest version passed
+in (the production call passes `PACKAGE_VERSION`, never a hard-coded version),
+and is replaced — the value bytes only — with `@@TOOL_VERSION@@`. Everything
+else in the document is preserved byte-for-byte: other `version` members, data
+values, an `@@TOOL_VERSION@@` marker appearing as data, key order. A missing
+version, a different value, a malformed tool structure, or a duplicate `version`
+inside the tool object fails the run instead of being skipped. Text stdout and
+empty stdout are hashed raw. No JSON parsing/re-serialisation, no global
+replacement, no whitespace/newline/Unicode/key-order normalisation, no silent
+invalid-UTF-8 substitution, no per-chunk normalisation (chunks are concatenated
+first, exactly as the fence retains them).
 
-## How to reproduce a capture
+Accounting, stated precisely: the 4 MiB stream cap is a receive truncation
+threshold that kills the child — the chunk in flight when the cap is hit can
+push the observed received total past the threshold, so it is not a strict
+memory or total-received ceiling. Stdout is retained in a bounded buffer and
+normalised and hashed at comparison time (digest over the retained prefix only,
+which equals the full output when no cap is hit); stderr is hashed per chunk
+with no buffer (digest over all received bytes). Observed maxima across the
+whole matrix: raw stdout 19,804 B, normalised stdout 19,815 B (the 11 B delta is
+the marker replacement), stderr 91 B. A partial digest is never presented as the
+digest of a complete CLI output.
 
-The capture is a temporary, purpose-built script — not a committed regeneration
-command; the fence never auto-regenerates. In outline:
+`source.path` needs no normalisation: the CLI echoes the path as given, and the
+capture passed a fixed relative file name with the staging directory as cwd.
 
-1. `git worktree add --detach <build-dir> b1c71aacf6be7ec88e75f2b336f5ebfbd51c4764`
-2. In that worktree: `pnpm install --frozen-lockfile && pnpm build`; record
-   Node/pnpm versions, OS/arch, locale and `pnpm-lock.yaml` SHA-256.
-3. For every Part-A fixture: stage it through `tests/helpers/stage.ts`
-   (`stage(id)`, or write the five byte modules' `BYTES` as `<id>.a5er`), with
-   the staging directory as the CLI's cwd and the relative `<id>.a5er` in argv.
-4. Run the exact matrix above with the explicit `dist/cli.js`, sequentially,
-   capturing exit code and per-stream byte length and SHA-256; for JSON stdout,
-   confirm and normalise the `tool.version` token as described above. Record the
-   fixture SHA-256, the exact argv, and every digest.
-5. Cross-check the approved base commit the same way; every run must match the
-   baseline before it is committed.
+## Reproducing the capture
+
+The historical capture is not a committed regeneration command, and the fence
+never auto-regenerates. Distinguish the two procedures:
+
+**Historical procedure (as actually performed, kept for record):** the
+`/tmp/a5er-wu1/capture.mts` script described above — sequential `spawnSync`,
+UTF-8 string normalisation, no replay deadline, no in-script manifest check.
+
+**Recommended reproduction procedure (what to do if a new capture is ever
+authorised):**
+
+1. `git worktree add --detach <build-dir> <commit>`; inside it
+   `pnpm install --frozen-lockfile && pnpm build`; record Node/pnpm versions,
+   OS/arch, and the `pnpm-lock.yaml` SHA-256.
+2. Set the child environment explicitly: `TZ=UTC`, `LANG=C` (the fence and the
+   capture apply these; they override the parent shell's locale for the child
+   only — the parent locale, e.g. `ja_JP.UTF-8`, is recorded but is not inherited
+   into output). Note what each applies to: `TZ=UTC` for the child's date
+   formatting; `LANG=C` for the child's locale-dependent behaviour. Output bytes
+   themselves are ASCII/UTF-8 content the CLI produces; no locale-sensitive
+   transformation is applied by the fence.
+3. Stage every fixture through the committed helpers with a TypeScript loader
+   for the helper imports (NodeNext's `./fixture-registry.js` specifiers need a
+   resolver fallback under Node type-stripping — the historical capture used a
+   tiny custom resolver hook; `--experimental-strip-types --loader`), staging
+   copies into disposable directories (cwd = the staging directory, relative
+   `<id>.a5er` in the fixed argv form `[command, '--format', format,
+   '<id>.a5er', (operand)]`).
+4. Invoke the CLI with an explicit Node executable and the explicit
+   `dist/cli.js` path — never through PATH.
+5. Record, per run: the exact argv, exit code, and per-stream byte length and
+   SHA-256; verify each staged fixture's SHA-256 before and after execution;
+   verify the build's printed version equals the `package.json` version inside
+   the capture script itself.
+6. Apply the normalisation rule exactly as described above (byte-level, scoped
+   to the top-level tool member, expected version passed in, one replacement);
+   a zero or repeated occurrence is a failure, never a skip.
+7. Replay the full matrix with an execution deadline (the fence uses 300 s with
+   20 s per child and 4 MiB per-stream receive caps) before the baseline is
+   committed, and cross-check the approved base commit the same way.
 
 A baseline change requires a separate administrator decision recorded with its
 reason; a mismatch against this file is investigated as a regression candidate,
