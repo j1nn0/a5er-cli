@@ -1193,9 +1193,12 @@ is the envelope. The format is a per-command concern: `json` is the only format 
 `validate` carry `schema` at position 7, `tables`, `columns`, `relations` and `indexes` carry
 `result` there. `command` sits at position 3 and `contractVersion` at position 1 in every shape, so a
 consumer selects its decoder from `(command, contractVersion)` and must reject a pair it does not
-support instead of guessing the shape from which keys happen to be present. The tables shape is
-specified in `docs/proposals/human-cli.md` §5.2; its shared members are the ones below, verbatim, and
-every listing carries the same ten keys.
+support instead of guessing the shape from which keys happen to be present. `command` identifies
+the output contract of the document; it is not required to equal the CLI verb that was run, so a
+consumer must not assume the two are the same. An explicitly requested mode of a command may carry
+its own envelope identifier, selected by `(command, contractVersion)` like any other. The tables
+shape is specified in `docs/proposals/human-cli.md` §5.2; its shared members are the ones below,
+verbatim, and every listing carries the same ten keys.
 
 **The columns payload is the inspected object's own record.** `result` carries `kind`, the object's
 `sectionIndex`, `span`, decoded `pname` and `lname`, and `columns` — which is the same
@@ -1343,14 +1346,17 @@ Contract rules:
    projection that cites its object by `objectIndex` and `span` instead of carrying `raw`, so the
    rule is scoped to `schema`: the raw text stays available from `inspect`.
 5. **`contractVersion`** is versioned independently of the package version (TBD-O5), and per
-   command's envelope, as rule 6 states.
-6. **`contractVersion` versions the envelope of each command.** It moves when a field of an
-   existing command's envelope is added, removed, renamed or reordered, or when the meaning of a
-   value changes. A new command that has its own envelope shape, is selected by
+   envelope identifier (the `command` member), as rule 6 states.
+6. **`contractVersion` versions the envelope of each identifier.** It moves when a field of an
+   existing identifier's envelope is added, removed, renamed or reordered, or when the meaning of a
+   value changes. A new identifier that has its own envelope shape, is selected by
    `(command, contractVersion)`, keeps the shared members verbatim and leaves every existing
-   envelope byte-identical is additive and does not move it. Consumers select decoders by
-   `(command, contractVersion)` and reject pairs they do not support. `tables` was added this way,
-   which is why `contractVersion` stays `0.1.0`.
+   envelope byte-identical is additive and does not move it. The identifier can belong to a new
+   command or to an explicitly requested mode of an existing command; it need not equal the CLI
+   verb, and an existing `(command, contractVersion)` pair keeps its meaning, key order and output
+   when the identifier is added. Consumers select decoders by `(command, contractVersion)`, reject
+   pairs they do not support, and do not assume that `command` equals the CLI verb. `tables` was
+   added this way, which is why `contractVersion` stays `0.1.0`.
    The diagnostic set is extensible on the same terms: a new `diagnostics` code adds a member to a
    list the contract already declares open, keeps the ten envelope keys and their order, and leaves
    every existing member's meaning as it was, so it does not move `contractVersion` either (§11).
@@ -1675,7 +1681,7 @@ not as spec behaviour. None of U1–U15 is presented as settled by these decisio
 | TBD-O2 | Streaming threshold for very large files | None; `maxBytes` only, and the threshold is **undecided**. **Where the cap is judged:** from the `fstat` size in `src/io/read.ts`, *before* the input-body read buffer is allocated — `readExactly()`'s `Buffer.allocUnsafe(sizeBytes)` is what an over-cap file never reaches, so its body is never read. The `open`, the `fstat`, the diagnostic record and the `close` still run, so this claims neither constant nor zero memory, and "one `stat`" would understate it; a file *at* the cap is still materialised whole. **What the tests exercise:** real reads above 4 KiB do happen, and they are `res-03`'s other two members — `res-03-max-lines.a5er` (2,000,001 bytes) and `res-03-max-line-length.a5er` (4,194,305 bytes), each written to a temp file, read whole under the default `Limits` and refused later, during decode, with `E_LIMIT_LINES` and `E_LIMIT_LINE_LENGTH` (`tests/decode.test.ts` "res-03: one limit per file, matched against the catalog"). They say nothing about the byte cap. `res-03-max-bytes.a5er` (67,108,865 bytes = 64 MiB + 1) is generation plus a length check only — built in memory, its length asserted, never written or read — so it is not a default-boundary rejection test. The **64 MiB default `maxBytes` boundary stays unverified**: no read at or above that size is executed, and a read existing above 4 KiB is not evidence that a large accepted input is memory-safe (§10.3, F-4) | Phase 2, stage 2 |
 | TBD-O3 | Final limit defaults (`maxBytes`, `maxLines`, `maxLineLength`), and the provenance of the envelope's `limits` | **Resolved — provenance.** `LoadOutcome` keeps the effective three numbers on both arms, the JSON reports that effective `maxBytes` (§12), and a `SerializeContext.limits` that disagrees with the read is detected at runtime instead of trusted, so the old caller-supplied gap is closed (`tests/json-contract.test.ts` "reports the maxBytes the read actually applied, with no context at all", "reports the cap the read applied, and refuses a context that states another", "throws for any single disagreeing field, on the success and the failure arm"). **What the boundary evidence is, without rounding up — three tests, three different shapes:** A — `tests/decode.test.ts` "res-01: a read stopped by the cap is E_LIMIT_BYTES": generated bytes written to a real file, a 4 KiB cap, `E_LIMIT_BYTES` from the `fstat` before the input-body read buffer is allocated, so the filesystem is real but the body is never read at that size. B — `tests/io.test.ts` "rejects above the cap without reading a single byte": a fake handle reporting 4 KiB under a 1 KiB cap, `E_LIMIT_BYTES` from that stat before any read, and `reads` stays empty. C — `tests/io.test.ts` "accepts exactly maxBytes and rejects maxBytes + 1": real 1024- and 1025-byte files under a 1024-byte cap, the first accepted and read, the second refused. All three cap low. **Still open:** the final judgement on the default caps (the §10.2 values stand); evidence at the 64 MiB default boundary itself — no read at or above that size is executed, so the 64 MiB boundary is **not** verified; and the resource-exhaustion risk, which is F-4 in [issue #27](https://github.com/j1nn0/a5er-cli/issues/27), still open | Phase 2, stage 2 |
 | TBD-O4 | Whether a JSON Schema file ships with the CLI | Not in v0.1.0 | Phase 2, stage 7 |
-| TBD-O5 | `contractVersion` bump policy and its relation to package semver | **Closed in §12 rule 6**: the version versions each command's envelope and moves when a field of an existing command's envelope changes or a value's meaning changes. A new command with its own shape, selected by `(command, contractVersion)`, that keeps the shared members verbatim and leaves every existing envelope byte-identical is additive — which is how `tables` arrives without moving `0.1.0`. A new `diagnostics` code is additive on the same terms (the set is extensible, the ten keys, their order and every existing meaning stay), so `E_LIMIT_BUDGET` arrives at `0.1.0`, and a new value of its `details.counter` — the two pre-scan counters of §10.5 — is data inside `details` on the same terms; its outcome change — some previously-processed inputs are now `failed` with exit `1` — is intentional and does not move the version, because consumers decide from `status` and `severity` (§12). Independent of the package version | Closed — Phase 2 stage 7 |
+| TBD-O5 | `contractVersion` bump policy and its relation to package semver | **Closed in §12 rule 6**: the version versions each envelope identifier (the `command` member) and moves when a field of an existing identifier's envelope changes or a value's meaning changes. A new identifier — a new command, or an explicitly requested mode of an existing command, which need not equal the CLI verb — with its own shape, selected by `(command, contractVersion)`, that keeps the shared members verbatim and leaves every existing envelope byte-identical is additive — which is how `tables` arrives without moving `0.1.0`. A new `diagnostics` code is additive on the same terms (the set is extensible, the ten keys, their order and every existing meaning stay), so `E_LIMIT_BUDGET` arrives at `0.1.0`, and a new value of its `details.counter` — the two pre-scan counters of §10.5 — is data inside `details` on the same terms; its outcome change — some previously-processed inputs are now `failed` with exit `1` — is intentional and does not move the version, because consumers decide from `status` and `severity` (§12). Independent of the package version | Closed — Phase 2 stage 7 |
 | TBD-O6 | Whether the AST is exposed behind a flag (`--ast`) | Not exposed | Phase 2, stage 7 |
 | TBD-O7 | Exit code for non-`validate` commands when `error`-severity diagnostics exist | **Decided in §12's exit table**: `0` for `inspect` even when an `error`-severity finding is present, `3` only for `validate`, `1` for a fatal read in both, `2` for misuse. The mapping is `ExitPolicy` in `validate/`; command-line misuse is decided by `src/cli.ts` and is not part of it; neither appears in the envelope (§11, §12) | Closed — Phase 2 stage 7 |
 | TBD-O8 | Whether `export` exists as a command or `inspect --format` covers it | Not decided | Phase 3 |
