@@ -1614,11 +1614,22 @@ describe('bounded execution — deadline, child shutdown and cleanup (M-3)', () 
       tmpdir(),
       { timeoutMs: 20_000, capBytes: CAP_BYTES, signal },
     );
-    expect(outcome.signal).toBe('SIGKILL');
-    expect(outcome.code).toBeNull();
     expect(outcome.timedOut).toBe(false);
     expect(outcome.aborted).toBe(false);
     expect(outcome.spawnError).toBeNull();
+    if (process.platform === 'win32') {
+      // Node approximates SIGKILL with `TerminateProcess` on Windows, and a child that died from
+      // it reports `signal === null` with a non-null exit code, so the exit code is the evidence
+      // that the child terminated. No skip: the same assertions on cleanup and digest still run,
+      // and the two guards below keep this branch from masking a timeout or an abort.
+      expect(outcome.signal).toBeNull();
+      expect(outcome.code).not.toBeNull();
+      expect(outcome.timedOut).toBe(false);
+      expect(outcome.aborted).toBe(false);
+    } else {
+      expect(outcome.signal).toBe('SIGKILL');
+      expect(outcome.code).toBeNull();
+    }
     expect(sha256Hex(outcome.stdout.retained)).toBe(outcome.stdout.digest);
   });
 
