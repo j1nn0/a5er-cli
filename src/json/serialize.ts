@@ -639,7 +639,7 @@ function jsonPrimaryKeyColumn(column: InferredPrimaryKey['columns'][number]): Js
  * object with no usable ordinal has no key record at all and is `indeterminate`, not `absent`, when
  * the file did declare one that failed to decode.
  */
-function jsonPrimaryKey(
+export function jsonPrimaryKey(
   key: InferredPrimaryKey | undefined,
   indeterminate: IndeterminateKey | undefined,
 ): JsonPrimaryKey {

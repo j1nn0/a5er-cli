@@ -92,7 +92,7 @@ function endpointJson(endpoint: RelationEndpoint | null): JsonRelationsEndpoint 
  * envelope's `schema.relations`. The count keeps empty slots (§7.1 R28), because a 3:2 pairing that
  * looked like 2:2 would hide a real mismatch.
  */
-function relationRow(relation: ResolvedRelation): JsonRelationsRow {
+export function relationRow(relation: ResolvedRelation): JsonRelationsRow {
   return {
     sectionIndex: relation.sectionIndex,
     sectionHeader: relation.sectionHeader,
